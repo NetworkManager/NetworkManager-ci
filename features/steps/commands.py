@@ -1758,6 +1758,21 @@ def check_package_version(context, package, version, distro=None):
         nmci.process.dnf(
             f"upgrade --nobest {packages} -y",
         )
+        # dnf --nobest skips packages with broken dependencies and still succeeds
+        new_version = nmci.process.run_stdout(
+            f"rpm -q {package} --qf '%{{VERSION}} %{{RELEASE}}'"
+        ).strip()
+        if (
+            int(
+                nmci.process.run_stdout(
+                    f'''rpm --eval "%{{lua:print(rpm.vercmp('{version}', '{new_version}'))}}"'''
+                )
+            )
+            > 0
+        ):
+            nmci.cext.skip(
+                f'Unable to upgrade package "{package}" to "{version}", installed: "{new_version}"'
+            )
         nmci.cleanup.add_callback(
             name="cleanup-execute",
             callback=lambda: nmci.process.dnf(

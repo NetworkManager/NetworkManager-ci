@@ -277,8 +277,11 @@ if [ -z "$build" ]; then
             build=$(get_all $url_base/$package/$ver/ | grep -F -e ".fc$release" -e ".el$release" | sort -V | tail -n 1)
         fi
         # If still no match, use latest available build regardless of release
+        # (but skip ELN builds unless running on ELN, they need newer glibc, i.e. EL+1)
         if [ -z "$build" ]; then
-            build=$(get_all $url_base/$package/$ver/ | sort -V | tail -n 1)
+            exclude_eln=".eln"
+            grep -q -i "eln" /etc/os-release && exclude_eln="^$"
+            build=$(get_all $url_base/$package/$ver/ | grep -v -e "$exclude_eln" | sort -V | tail -n 1)
         fi
     fi
 else
