@@ -1859,7 +1859,9 @@
 
     @RHEL-210893
     @ver+=1.54.5 @ver+=1.56.2 @ver+=1.57.4
-    @ver/rhel/9+=1.54.4.4
+    # Only RHEL 9.10 backported the fix.
+    @rhelver+=9.10 @ver/rhel/9+=1.54.4.4
+    @ver/rhel/9/9-
     @internal_DHCP @dhcpd
     @ipv6_prefix_delegation_managed_pd_only
     Scenario: nmcli - ipv6 - managed DHCPv6 with a delegated prefix but no address
