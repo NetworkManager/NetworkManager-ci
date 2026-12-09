@@ -534,6 +534,14 @@ testmapper:
         feature: bridge
     - bridge_port_boolean_properties:
         feature: bridge
+    - bridge_reapply_keep_vlan_state:
+        feature: bridge
+    - bridge_reapply_vlan_ranges:
+        feature: bridge
+    - bridge_port_reapply_keep_vlan_state:
+        feature: bridge
+    - bridge_reapply_large_vlan_table:
+        feature: bridge
     - add_default_team:
         feature: team
     - add_default_team_after_journal_restart:

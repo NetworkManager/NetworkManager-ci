@@ -974,6 +974,18 @@ link:
 /bridge_port_boolean_properties:
     id: c3a5553a-7243-5579-9d8d-eb3e943fe23d
     order+: 4057
+/bridge_reapply_keep_vlan_state:
+    id: 27cb22b9-20e5-5ec7-b31b-09927176bced
+    order+: 4058
+/bridge_reapply_vlan_ranges:
+    id: 0d00664c-e016-5cf5-9308-29dfeed5245e
+    order+: 4059
+/bridge_port_reapply_keep_vlan_state:
+    id: 011ae719-f433-5355-b382-de5b2f5c3b31
+    order+: 4060
+/bridge_reapply_large_vlan_table:
+    id: 89d807dd-a236-5021-8c90-844b91db17c9
+    order+: 4061
 /add_default_team:
     id: 854c0fe3-8b32-5f2b-8fb0-528e9e33893d
     order+: 5000
