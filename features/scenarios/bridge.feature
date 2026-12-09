@@ -1402,3 +1402,158 @@ Feature: nmcli - bridge
     Then " flood on" is visible with command "ip -d link show eth4"
     Then " vlan_tunnel off" is visible with command "ip -d link show eth4"
 
+
+
+    @RHEL-299042
+    @ver+=1.59.3
+    @bridge_reapply_keep_vlan_state
+    Scenario: nmcli - bridge - removing one VLAN keeps the others intact
+    * Add "bridge" connection named "br0" for device "br0" with options
+          """
+          autoconnect no bridge.stp no bridge.vlan-filtering yes
+          bridge.mac-address 02:00:00:00:00:31 bridge.vlans '10,20,30'
+          ipv4.method disabled ipv6.method disabled
+          """
+    * Bring "up" connection "br0"
+    Then Bridge VLANs on "br0" are "1 pvid untagged, 10, 20, 30"
+
+    * Commentary
+        """
+        Give the unmanaged port only VLAN 77 so we can tell if a bridge reset puts VLAN 1 back.
+        """
+    * Create "dummy" device named "ext0"
+    * Execute "nmcli device set ext0 managed no"
+    * Execute "ip link set ext0 master br0"
+    * Execute "bridge vlan del dev ext0 vid 1"
+    * Execute "bridge vlan add dev ext0 vid 77 pvid untagged"
+
+    * Commentary
+        """
+        Set VLAN 20 to send seven queries after a multicast listener leaves.
+        If reapply recreates the VLAN, the count will reset to the default of two.
+        """
+    * Execute "bridge vlan global set dev br0 vid 20 mcast_last_member_count 7"
+    * Modify connection "br0" changing options "bridge.vlans '10,20'"
+    * Execute "nmcli device reapply br0"
+    Then Bridge VLANs on "br0" are "1 pvid untagged, 10, 20"
+     And Bridge VLANs on "ext0" are "77 pvid untagged"
+     And JSON "[{"vlans":[{"vlan":20,"mcast_last_member_count":7}]}]" is visible with command "bridge -j vlan global show dev br0 vid 20"
+
+    * Commentary
+        """
+        Reapplying the same profile a second time should also leave VLAN 20 alone.
+        """
+    * Execute "nmcli device reapply br0"
+    Then JSON "[{"vlans":[{"vlan":20,"mcast_last_member_count":7}]}]" is visible with command "bridge -j vlan global show dev br0 vid 20"
+
+
+    @RHEL-299042
+    @ver+=1.59.3
+    @bridge_reapply_vlan_ranges
+    Scenario: nmcli - bridge - reapply VLAN ranges, flags and the default PVID
+    * Add "bridge" connection named "br0" for device "br0" with options
+          """
+          autoconnect no bridge.stp no bridge.vlan-filtering yes
+          bridge.mac-address 02:00:00:00:00:31 bridge.vlans 10-20
+          ipv4.method disabled ipv6.method disabled
+          """
+    * Bring "up" connection "br0"
+    Then Bridge VLANs on "br0" are "1 pvid untagged, 10-20"
+
+    * Commentary
+        """
+        Move untagged incoming traffic to VLAN 30 and remove VLANs 13 through 15 from the old range.
+        """
+    * Modify connection "br0" changing options "bridge.vlans '10-12,16-20 untagged,30 pvid'"
+    * Execute "nmcli device reapply br0"
+    Then Bridge VLANs on "br0" are "1 untagged, 10-12, 16-20 untagged, 30 pvid"
+    * Modify connection "br0" changing options "bridge.vlans 10-20"
+    * Execute "nmcli device reapply br0"
+    Then Bridge VLANs on "br0" are "1 pvid untagged, 10-20"
+
+    * Commentary
+        """
+        VLAN 15 is already in the explicit range 10-20, so its flags take precedence over the default PVID.
+        """
+    * Modify connection "br0" changing options "bridge.vlan-default-pvid 15"
+    * Execute "nmcli device reapply br0"
+    Then Bridge VLANs on "br0" are "10-20"
+
+    * Commentary
+        """
+        Once the explicit range is removed, untagged traffic should use the default VLAN, 15.
+        """
+    * Modify connection "br0" changing options "bridge.vlans ''"
+    * Execute "nmcli device reapply br0"
+    Then Bridge VLANs on "br0" are "15 pvid untagged"
+    * Modify connection "br0" changing options "bridge.vlan-filtering no bridge.vlan-default-pvid 1"
+    * Execute "nmcli device reapply br0"
+    Then There are no bridge VLANs on "br0"
+    * Modify connection "br0" changing options "bridge.vlan-filtering yes"
+    * Execute "nmcli device reapply br0"
+    Then Bridge VLANs on "br0" are "1 pvid untagged"
+
+
+    @RHEL-299042
+    @ver+=1.59.3
+    @bridge_port_reapply_keep_vlan_state
+    Scenario: nmcli - bridge - a port keeps settings on retained VLANs
+    * Add "bridge" connection named "br0" for device "br0" with options
+          """
+          autoconnect no bridge.stp no bridge.vlan-filtering yes
+          ipv4.method disabled ipv6.method disabled
+          """
+    * Add "dummy" connection named "port0" for device "port0" with options
+          """
+          autoconnect no controller br0 port-type bridge bridge-port.vlans '20,30'
+          """
+    * Bring "up" connection "br0"
+    * Bring "up" connection "port0"
+    Then Bridge VLANs on "port0" are "1 pvid untagged, 20, 30"
+
+    * Commentary
+        """
+        Mode 2 marks port0 as a permanent multicast router port for VLAN 20.
+        Removing and re-adding VLAN 20 on this port would lose that setting.
+        """
+    * Execute "bridge vlan set dev port0 vid 20 mcast_router 2"
+    * Modify connection "port0" changing options "bridge-port.vlans '20,40 pvid'"
+    * Execute "nmcli device reapply port0"
+    Then Bridge VLANs on "port0" are "1 untagged, 20, 40 pvid"
+     And JSON "[{"vlans":[{"vlan":20,"mcast_router":2}]}]" is visible with command "bridge -j -d vlan show dev port0 vid 20"
+     And Bridge VLANs on "br0" are "1 pvid untagged"
+
+
+    @RHEL-299042
+    @ver+=1.59.3
+    @bridge_reapply_large_vlan_table
+    Scenario: nmcli - bridge - reapply a large table of separate VLANs
+    * Add "bridge" connection named "br0" for device "br0" with options
+          """
+          autoconnect no bridge.stp no bridge.vlan-filtering yes bridge.vlan-default-pvid 0
+          bridge.mac-address 02:00:00:00:00:31 ipv4.method disabled ipv6.method disabled
+          """
+    * Bring "up" connection "br0"
+    Then There are no bridge VLANs on "br0"
+
+    * Commentary
+        """
+        Use only even VLAN IDs so the kernel has to report 2,047 separate entries instead of a single range.
+        """
+    * Execute "nmcli connection modify br0 bridge.vlans $(seq -s, 2 2 4094)"
+    * Execute "nmcli device reapply br0"
+    Then Execute "bridge -j vlan show dev br0 | jq -e '[.[].vlans[].vlan] == [range(2;4095;2)]'"
+
+    * Commentary
+        """
+        VLAN 4094 should keep its query count of 7 when the other 2,046 VLANs are removed.
+        If NetworkManager rebuilds the table, VLAN 4094 will still be listed, but its count will be 2.
+        """
+    * Execute "bridge vlan global set dev br0 vid 4094 mcast_last_member_count 7"
+    * Modify connection "br0" changing options "bridge.vlans 4094"
+    * Execute "nmcli device reapply br0"
+    Then Bridge VLANs on "br0" are "4094"
+     And JSON "[{"vlans":[{"vlan":4094,"mcast_last_member_count":7}]}]" is visible with command "bridge -j vlan global show dev br0 vid 4094"
+    * Modify connection "br0" changing options "bridge.vlans ''"
+    * Execute "nmcli device reapply br0"
+    Then There are no bridge VLANs on "br0"

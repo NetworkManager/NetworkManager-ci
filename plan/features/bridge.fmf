@@ -59,3 +59,7 @@ discover:
         - /tests/bridge_autoconnect_virtual_port
         - /tests/bridge_port_vlan_reapply
         - /tests/bridge_port_boolean_properties
+        - /tests/bridge_reapply_keep_vlan_state
+        - /tests/bridge_reapply_vlan_ranges
+        - /tests/bridge_port_reapply_keep_vlan_state
+        - /tests/bridge_reapply_large_vlan_table

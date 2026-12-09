@@ -1,5 +1,6 @@
 # pylint: disable=unused-argument,no-name-in-module,function-redefined
 # type: ignore[no-redef]
+import json
 import time
 import os
 import re
@@ -95,6 +96,28 @@ def create_delete_bridges(context):
         nmci.ip.link_add("br0", "bridge")
         nmci.ip.address_add("1.1.1.1/24", ifname="br0")
         nmci.ip.link_delete(ifname="br0")
+
+
+@step('Bridge VLANs on "{device}" are "{expected}"')
+@step('There are no bridge VLANs on "{device}"')
+def check_bridge_vlans(context, device, expected=""):
+    output = nmci.process.run_stdout(
+        ["bridge", "-j", "-compressvlans", "vlan", "show", "dev", device]
+    )
+    ranges = []
+    for link in json.loads(output):
+        for vlan in link["vlans"]:
+            entry = str(vlan["vlan"])
+            if "vlanEnd" in vlan:
+                entry += f"-{vlan['vlanEnd']}"
+            flags = vlan.get("flags", [])
+            if "PVID" in flags:
+                entry += " pvid"
+            if "Egress Untagged" in flags:
+                entry += " untagged"
+            ranges.append(entry)
+    actual = ", ".join(ranges)
+    assert actual == expected, f"{device}: expected [{expected}], got [{actual}]"
 
 
 @step("Settle with RTNETLINK")
