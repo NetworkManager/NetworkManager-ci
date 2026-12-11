@@ -108,7 +108,9 @@ def analyse(args, detection, st, warnings) -> tuple:
                 jira.ticket_keys(scenarios), jira_auth, excerpt.nm_version
             )
         if open_mrs:
-            extra += gitlab.context_lines(finding.test, open_mrs)
+            extra += gitlab.context_lines(
+                finding.test, open_mrs, finding.primary.last_build_at
+            )
         if extra:
             contexts[finding.test] = extra
         key = triage.cache_key(finding, excerpt, "\n".join(extra))

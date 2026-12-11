@@ -6,6 +6,7 @@ per run and searched locally. Public project, no token needed.
 
 from __future__ import annotations
 
+import datetime as dt
 import os
 import re
 from typing import Dict, List, Optional, Tuple
@@ -15,6 +16,7 @@ import requests
 API = "https://gitlab.freedesktop.org/api/v4"
 PROJECT = "NetworkManager%2FNetworkManager-ci"
 MAX_MRS = 60
+MERGED_DAYS = 7
 DESCRIPTION_CAP = 350
 
 
@@ -67,6 +69,7 @@ class OpenMrs:
     def __init__(self, session=None):
         self.session = session or requests
         self._mrs: Optional[List[dict]] = None
+        self._merged: Optional[List[dict]] = None
         self._files: Dict[int, List[Tuple[str, str]]] = {}
 
     def _get(self, path: str, params: Optional[dict] = None):
@@ -84,6 +87,20 @@ class OpenMrs:
             self._mrs = data if isinstance(data, list) else []
         return self._mrs
 
+    def _load_merged(self) -> List[dict]:
+        if self._merged is None:
+            since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=MERGED_DAYS)
+            data = self._get(
+                "merge_requests",
+                {
+                    "state": "merged",
+                    "updated_after": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "per_page": MAX_MRS,
+                },
+            )
+            self._merged = data if isinstance(data, list) else []
+        return self._merged
+
     def _changes(self, iid: int) -> List[Tuple[str, str]]:
         if iid not in self._files:
             data = self._get(f"merge_requests/{iid}/changes") or {}
@@ -93,10 +110,11 @@ class OpenMrs:
             ]
         return self._files[iid]
 
-    def touching(self, test: str) -> List[dict]:
+    def touching(self, test: str, merged: bool = False) -> List[dict]:
+        mrs = self._load_merged() if merged else self._load()
         return [
             mr
-            for mr in self._load()
+            for mr in mrs
             if any(touches_test(p, d, test) for p, d in self._changes(mr["iid"]))
         ]
 
@@ -111,5 +129,36 @@ def describe(mr: dict) -> str:
     return "- " + text
 
 
-def context_lines(test: str, index: OpenMrs) -> List[str]:
-    return [describe(mr) for mr in index.touching(test)]
+def _parse_time(text: str) -> Optional[dt.datetime]:
+    try:
+        return dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+
+
+def describe_merged(mr: dict, last_build_at: Optional[dt.datetime]) -> str:
+    author = (mr.get("author") or {}).get("username", "?")
+    merged_at = mr.get("merged_at") or ""
+    text = (
+        f"recently merged merge request NetworkManager-ci!{mr['iid']} by {author} "
+        f"into {mr.get('target_branch', 'main')} on {merged_at[:16].replace('T', ' ')} UTC "
+        f"touches this test: {mr.get('title', '')}"
+    )
+    when = _parse_time(merged_at)
+    if when and last_build_at:
+        if when > last_build_at:
+            text += (
+                " (merged after the latest build, so that build ran without it; "
+                "the next build shows whether it helped)"
+            )
+        else:
+            text += " (merged before the latest build, so that build already had it)"
+    return "- " + text
+
+
+def context_lines(
+    test: str, index: OpenMrs, last_build_at: Optional[dt.datetime] = None
+) -> List[str]:
+    lines = [describe(mr) for mr in index.touching(test)]
+    lines += [describe_merged(mr, last_build_at) for mr in index.touching(test, True)]
+    return lines

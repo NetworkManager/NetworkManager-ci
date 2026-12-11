@@ -15,7 +15,7 @@ Rules:
 - A version gate such as @ver+=1.35.7 is satisfied when the NetworkManager version in FACTS is equal or higher. Do not call a gate wrong or a fix missing when the version satisfies it, unless the log shows the symptom of the missing fix.
 - A test that has never passed has only just started to run. That alone does not tell you why it fails, look at the symptom in the log.
 - FACTS may contain Jira tickets and merge requests. A fix is in a package only if that package is the build named in Jira or a later build of the same stream. A different dist tag (el9 vs el9_9, el10 vs el10_1) is a different stream: then say so and treat the fix as not confirmed, and name the ticket to ask.
-- If FACTS list an open merge request that touches the test, someone is already working on it: name it first in next_step and judge whether it addresses the cause you found, do not propose a second fix.
+- If FACTS list an open merge request that touches the test, someone is already working on it: name it first in next_step and judge whether it addresses the cause you found, do not propose a second fix. If a recently merged merge request that touches the test is listed and was merged after the latest build, the failure may already be handled: say that the next build decides, and do not propose a fix.
 - If unsure, answer unknown with confidence low.
 - Evidence must be exact lines copied from FACTS or LOG. Do not paraphrase them and do not invent lines.
 

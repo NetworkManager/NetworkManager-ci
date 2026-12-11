@@ -75,6 +75,25 @@ class Session:
 
     def get(self, url, params=None, timeout=None):
         self.urls.append(url)
+        if (
+            url.endswith("/merge_requests")
+            and params
+            and params.get("state") == "merged"
+        ):
+            return Resp(
+                200,
+                [
+                    {
+                        "iid": 3,
+                        "title": "ipv6: skip",
+                        "author": {"username": "vb"},
+                        "target_branch": "main",
+                        "merged_at": "2026-12-11T14:50:24.960Z",
+                    }
+                ],
+            )
+        if url.endswith("/merge_requests/3/changes"):
+            return Resp(200, {"changes": [{"new_path": FEATURE, "diff": STEP_CHANGED}]})
         if url.endswith("/merge_requests"):
             return Resp(
                 200,
@@ -110,7 +129,7 @@ class Session:
 def test_finds_only_mrs_that_edit_the_test():
     session = Session()
     index = gitlab.OpenMrs(session)
-    lines = gitlab.context_lines("my_test", index)
+    lines = [x for x in gitlab.context_lines("my_test", index) if "open merge" in x]
     assert len(lines) == 1
     assert "NetworkManager-ci!2 (draft) by bob" in lines[0]
     assert "RHEL 9.9 lacks the backport" in lines[0]
@@ -128,3 +147,18 @@ def test_lists_are_fetched_once_and_errors_are_harmless():
             return Resp(500, {})
 
     assert gitlab.OpenMrs(Broken()).touching("x") == []
+
+
+def test_recently_merged_is_compared_with_the_latest_build():
+    import datetime as dt
+
+    index = gitlab.OpenMrs(Session())
+    before = dt.datetime(2026, 12, 11, 11, 0, tzinfo=dt.timezone.utc)
+    after = dt.datetime(2026, 12, 11, 16, 0, tzinfo=dt.timezone.utc)
+    lines = gitlab.context_lines("my_test", index, before)
+    merged = [x for x in lines if "recently merged" in x][0]
+    assert "NetworkManager-ci!3 by vb into main on 2026-12-11 14:50 UTC" in merged
+    assert "merged after the latest build" in merged
+    lines = gitlab.context_lines("my_test", index, after)
+    assert "already had it" in [x for x in lines if "recently merged" in x][0]
+    assert any("open merge request" in x for x in lines)

@@ -89,6 +89,7 @@ class FailureRecord:
     report_url: Optional[str]
     stats: Optional[TestStats] = None
     first_failed_at: Optional[datetime] = None
+    last_build_at: Optional[datetime] = None
 
     @property
     def never_passed(self) -> bool:
@@ -278,6 +279,7 @@ def summarize(
                 report_url=urls.get(last.id) or (urls[max(urls)] if urls else None),
                 stats=(tests or {}).get(test),
                 first_failed_at=first.timestamp,
+                last_build_at=last.timestamp,
             )
         )
     return status
