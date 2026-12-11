@@ -3,5 +3,6 @@ Description=NMCI watcher (triage of failing RHEL and CentOS Stream tests)
 
 [Service]
 Type=oneshot
-ExecStart=%h/nmci-watch/venv/bin/python %h/nmci-watch/repo/contrib/nmci_watcher/watcher.py --repo %h/nmci-watch/repo
+ExecStartPre=-/usr/bin/git -C %h/nmci-watch/features-repo pull -q --ff-only
+ExecStart=%h/nmci-watch/venv/bin/python %h/nmci-watch/repo/contrib/nmci_watcher/watcher.py --repo %h/nmci-watch/features-repo
 TimeoutStartSec=30min

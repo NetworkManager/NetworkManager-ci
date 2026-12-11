@@ -68,10 +68,14 @@ def render(
     now = now or datetime.datetime.now()
     out = [f"# NMCI watcher report {now:%Y-%m-%d %H:%M}", ""]
     findings = detection.findings
-    out.append(
-        f"{len(findings)} failing test(s) in RHEL and CentOS Stream projects. "
+    note = (
         "Machine generated, a model classified the failures: check the evidence "
         "before acting."
+        if results
+        else "Machine generated, the failures were not classified by a model."
+    )
+    out.append(
+        f"{len(findings)} failing test(s) in RHEL and CentOS Stream projects. {note}"
     )
     out.append("")
     if findings:

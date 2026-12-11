@@ -1,9 +1,9 @@
 [Unit]
-Description=Run the NMCI watcher once a day after the stats cache is refreshed
+Description=Run the NMCI watcher once a day over the nightly results
 
 [Timer]
-# The cache files are rewritten around 13:51, check and adjust.
-OnCalendar=*-*-* 14:30
+# The cache is rewritten every 25 minutes by jdcron.sh, so any time works.
+OnCalendar=*-*-* 07:30
 Persistent=true
 
 [Install]

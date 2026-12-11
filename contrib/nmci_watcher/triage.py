@@ -247,7 +247,7 @@ def triage(
                 out = check_result(result, facts, log)
                 out["model"] = model
                 return out
-            errors.append(f"{model}: no valid JSON")
+            errors.append(f"{model}: no valid JSON, got {text[:100]!r}")
     out = unknown_result("The model gave no usable answer: " + "; ".join(errors))
     out["model"] = None
     return out

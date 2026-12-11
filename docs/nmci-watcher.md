@@ -93,18 +93,26 @@ Options: `--only TEST` (repeatable), `--model` (repeatable), `--max-calls`,
 
 ### Scheduling on the stats host
 
-Run it as the user that owns `~/public_html/nm_ci_stats` (tools.lab.eng.brq2).
-Example systemd user units are in `contrib/nmci_watcher/systemd/`:
+Run it as the user that owns `~/public_html/nm_ci_stats` (tools.lab.eng.brq2,
+RHEL 9.8, Python 3.9). The cache is rewritten every 25 minutes by `jdcron.sh`
+(user crontab), so the watcher can run at any time. A daily run in the morning
+covers the nightly jobs. Example systemd user units are in
+`contrib/nmci_watcher/systemd/`:
 
 ```
-mkdir -p ~/nmci-watch && git clone <repo> ~/nmci-watch/repo
+mkdir -p ~/nmci-watch && python3 -m venv ~/nmci-watch/venv
+git clone --depth 1 https://gitlab.freedesktop.org/NetworkManager/NetworkManager-ci.git ~/nmci-watch/features-repo
+~/nmci-watch/venv/bin/pip install -r contrib/nmci_watcher/requirements.txt
 cp contrib/nmci_watcher/systemd/nmci-watcher.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now nmci-watcher.timer
 loginctl enable-linger $USER
 ```
 
-The cache is rewritten around 13:51; the timer runs after that, adjust it once
-the job that regenerates the cache is known.
+The unit expects the code in `~/nmci-watch/repo/contrib/nmci_watcher` and a
+shallow checkout in `~/nmci-watch/features-repo` (`--repo`, only read for the
+test tags and Commentary), which is fast-forwarded before every run. Once the
+code is merged, point `ExecStart` to `features-repo` as well. `/home` on that
+host is nearly full: the venv needs about 45 MB, the shallow clone 17 MB.
 
 ## Data format
 
