@@ -115,20 +115,32 @@ def normalize_error(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def cache_key(finding: Finding, excerpt: Excerpt) -> str:
+def cache_key(finding: Finding, excerpt: Excerpt, extra: str = "") -> str:
     base = "|".join(
-        [finding.test, finding.primary.kind, normalize_error(excerpt.error_text)]
+        [
+            finding.test,
+            finding.primary.kind,
+            normalize_error(excerpt.error_text),
+            normalize_error(extra),
+        ]
     )
     return hashlib.sha256(base.encode()).hexdigest()[:16]
 
 
-def build_facts(finding: Finding, excerpt: Excerpt, scenarios: List[dict]) -> str:
+def build_facts(
+    finding: Finding,
+    excerpt: Excerpt,
+    scenarios: List[dict],
+    extra: Optional[List[str]] = None,
+) -> str:
     p = finding.primary
     lines = [
         f"- test: {finding.test}",
         f"- project: {p.project_name} - {KIND_TEXT[p.kind]}",
         f"- failing in the last {p.streak} build(s) in a row, first failed build #{p.first_failed_build}, last #{p.last_build_id}, permanent flag = {p.permanent}",
     ]
+    if p.first_failed_at:
+        lines.append(f"- first failed on {p.first_failed_at:%Y-%m-%d}")
     if p.stats:
         s = p.stats
         lines.append(
@@ -149,6 +161,7 @@ def build_facts(finding: Finding, excerpt: Excerpt, scenarios: List[dict]) -> st
         lines.append(f"- NetworkManager version in the run: {excerpt.nm_version}")
     if excerpt.hint != "unknown":
         lines.append(f"- cheap pre-classification of the error text: {excerpt.hint}")
+    lines.extend(extra or [])
     for sc in scenarios[:3]:
         lines.append(f"- scenario ({sc['file']}): {sc['title']}")
         lines.append("  tags: " + " ".join(sc["tags"]))
@@ -229,9 +242,10 @@ def triage(
     scenarios: List[dict],
     models: List[str],
     system: Optional[str] = None,
+    extra: Optional[List[str]] = None,
 ) -> dict:
     system = system or load_system_prompt()
-    facts = build_facts(finding, excerpt, scenarios)
+    facts = build_facts(finding, excerpt, scenarios, extra)
     user = build_user_prompt(facts, excerpt)
     log = "\n".join([excerpt.error_text, excerpt.traceback_tail, excerpt.journal])
     errors = []

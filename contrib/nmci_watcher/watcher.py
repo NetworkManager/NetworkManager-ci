@@ -15,6 +15,7 @@ from typing import Dict, List
 
 import collect
 import detect
+import jira
 import render
 import report_fetch
 import state as state_mod
@@ -50,6 +51,9 @@ def parse_args(argv=None):
     )
     p.add_argument("--max-calls", type=int, default=30, help="limit of model requests")
     p.add_argument("--only", action="append", help="analyse only this test, repeatable")
+    p.add_argument(
+        "--no-jira", action="store_true", help="skip Jira and GitLab context"
+    )
     p.add_argument("--verify-tls", action="store_true")
     p.add_argument("--repo", default=REPO_ROOT, help="NetworkManager-ci checkout")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -59,6 +63,10 @@ def parse_args(argv=None):
 def analyse(args, detection, st, warnings) -> tuple:
     results: Dict[str, dict] = {}
     errors: Dict[str, str] = {}
+    contexts: Dict[str, List[str]] = {}
+    jira_auth = None if args.no_jira else jira.read_credentials()
+    if not args.no_jira and not jira_auth:
+        warnings.append("no Jira credentials, ticket context was not added")
     client = None
     if not args.no_llm:
         key = triage.read_key(args.key_file)
@@ -90,7 +98,14 @@ def analyse(args, detection, st, warnings) -> tuple:
             continue
         if client is None:
             continue
-        key = triage.cache_key(finding, excerpt)
+        scenarios = testinfo.find_scenarios(args.repo, finding.test)
+        extra: List[str] = []
+        if jira_auth:
+            extra = jira.context_facts(
+                jira.ticket_keys(scenarios), jira_auth, excerpt.nm_version
+            )
+            contexts[finding.test] = extra
+        key = triage.cache_key(finding, excerpt, "\n".join(extra))
         hit = st.get_triage(key)
         if hit:
             results[finding.test] = hit
@@ -98,12 +113,13 @@ def analyse(args, detection, st, warnings) -> tuple:
         if client.calls >= args.max_calls:
             errors[finding.test] = "model call limit reached"
             continue
-        scenarios = testinfo.find_scenarios(args.repo, finding.test)
-        result = triage.triage(client, finding, excerpt, scenarios, models, system)
+        result = triage.triage(
+            client, finding, excerpt, scenarios, models, system, extra
+        )
         results[finding.test] = result
         if result.get("model"):
             st.put_triage(key, result)
-    return results, errors
+    return results, errors, contexts
 
 
 def _now() -> float:
@@ -137,8 +153,8 @@ def main(argv=None) -> int:
     ]
     detection = detect.detect(statuses, st.seen)
     log.info("%d failing test(s)", len(detection.findings))
-    results, errors = analyse(args, detection, st, warnings)
-    text = render.render(detection, results, errors, warnings)
+    results, errors, contexts = analyse(args, detection, st, warnings)
+    text = render.render(detection, results, errors, warnings, contexts=contexts)
     if args.stdout:
         print(text)
         return 0

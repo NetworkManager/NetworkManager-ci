@@ -14,6 +14,7 @@ Rules:
 - Never suggest weakening a test, adding xfail, raising a timeout or skipping the test as a way to make it pass. You may name a wrong version gate as a possible cause to verify.
 - A version gate such as @ver+=1.35.7 is satisfied when the NetworkManager version in FACTS is equal or higher. Do not call a gate wrong or a fix missing when the version satisfies it, unless the log shows the symptom of the missing fix.
 - A test that has never passed has only just started to run. That alone does not tell you why it fails, look at the symptom in the log.
+- FACTS may contain Jira tickets and merge requests. A fix is in a package only if that package is the build named in Jira or a later build of the same stream. A different dist tag (el9 vs el9_9, el10 vs el10_1) is a different stream: then say so and treat the fix as not confirmed, and name the ticket to ask.
 - If unsure, answer unknown with confidence low.
 - Evidence must be exact lines copied from FACTS or LOG. Do not paraphrase them and do not invent lines.
 
