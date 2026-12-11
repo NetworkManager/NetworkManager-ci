@@ -25,16 +25,25 @@ cache JSON -> collect -> detect -> fetch+trim report -> triage (model) -> markdo
 3. **fetch and trim**: downloads the FAIL report (no login needed) and keeps the
    error message, the traceback tail and a filtered NetworkManager journal
    (warnings, errors and info lines about the failing device, no trace/debug).
-4. **triage**: one request per failing test to an EnMaaS model. The prompt is
+4. **context** (read only, optional): the Jira tickets named in the tags of the
+   scenario (`@RHEL-...`, `@NMT-...`): status, fix version, the build that has
+   the fix, errata, linked issues, and the merge requests of the fix. The tested
+   NVR is compared with the build that has the fix, including the dist tag
+   (`el9` vs `el9_9` is a different stream, the fix is then not confirmed).
+   Open merge requests of NetworkManager-ci that edit the test (its tags, steps
+   or `mapper`) are listed, so the report points at work that is already going on.
+   The date of the first failing build is added. Jira needs credentials (see
+   below), GitLab is public. Without Jira credentials only the Jira part is skipped.
+5. **triage**: one request per failing test to an EnMaaS model. The prompt is
    `prompts/triage.md`, the input are facts computed by code plus the trimmed
    log, plus tags and the Commentary of the scenario from `features/`.
    Categories: `nm_regression`, `backport_or_gate`, `test_bug`, `environment`,
    `infra`, `flaky`, `unknown`.
-5. **checks on the answer**: every quoted evidence line must exist in the facts
+6. **checks on the answer**: every quoted evidence line must exist in the facts
    or the log, otherwise the confidence is set to low and the report says so.
    Advice that sounds like weakening the test (xfail, longer timeout, skip) is
    flagged. Results are cached for 7 days by test, kind and normalised error.
-6. **report**: `YYYY-MM-DD.md` and `latest.md`, by default in
+7. **report**: `YYYY-MM-DD.md` and `latest.md`, by default in
    `<stats dir>/watcher/`, so it is visible next to `stats.html`.
 
 State is kept in `~/nmci-watch/state.json` (failures seen before, triage cache).
@@ -68,6 +77,10 @@ Endpoint `https://api.enmaas.devshift.net/v1` (OpenAI compatible).
   personal user of its owner, never in the shared `nmt` user or in CI. Ask in
   #forum-enmaas whether a personal key in cron is fine until service accounts
   exist, and ask to be put on the waiting list.
+- Jira: env `JIRA_EMAIL` and `JIRA_API_TOKEN`, or the file
+  `~/.config/nmci-watcher/jira` (e-mail on the first line, token on the second,
+  chmod 600). Use a scoped read-only Atlassian API token (`read:jira-work`),
+  not a full token. `--no-jira` and `--no-gitlab` switch the context off.
 - Key: env `ENMAAS_API_KEY` or `~/.config/nmci-watcher/enmaas.key` (chmod 600),
   `--key-file` overrides. A leaked key can be revoked at
   https://devservices.dpp.openshift.com/support/enmaas.

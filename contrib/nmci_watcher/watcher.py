@@ -15,6 +15,7 @@ from typing import Dict, List
 
 import collect
 import detect
+import gitlab
 import jira
 import render
 import report_fetch
@@ -52,8 +53,9 @@ def parse_args(argv=None):
     p.add_argument("--max-calls", type=int, default=30, help="limit of model requests")
     p.add_argument("--only", action="append", help="analyse only this test, repeatable")
     p.add_argument(
-        "--no-jira", action="store_true", help="skip Jira and GitLab context"
+        "--no-gitlab", action="store_true", help="do not look for open merge requests"
     )
+    p.add_argument("--no-jira", action="store_true", help="skip the Jira context")
     p.add_argument("--verify-tls", action="store_true")
     p.add_argument("--repo", default=REPO_ROOT, help="NetworkManager-ci checkout")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -64,6 +66,7 @@ def analyse(args, detection, st, warnings) -> tuple:
     results: Dict[str, dict] = {}
     errors: Dict[str, str] = {}
     contexts: Dict[str, List[str]] = {}
+    open_mrs = None if args.no_gitlab else gitlab.OpenMrs()
     jira_auth = None if args.no_jira else jira.read_credentials()
     if not args.no_jira and not jira_auth:
         warnings.append("no Jira credentials, ticket context was not added")
@@ -104,6 +107,9 @@ def analyse(args, detection, st, warnings) -> tuple:
             extra = jira.context_facts(
                 jira.ticket_keys(scenarios), jira_auth, excerpt.nm_version
             )
+        if open_mrs:
+            extra += gitlab.context_lines(finding.test, open_mrs)
+        if extra:
             contexts[finding.test] = extra
         key = triage.cache_key(finding, excerpt, "\n".join(extra))
         hit = st.get_triage(key)
