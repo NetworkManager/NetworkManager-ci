@@ -23,8 +23,11 @@ cache JSON -> collect -> detect -> fetch+trim report -> triage (model) -> markdo
    several projects, builds with pass=0 or `UNDEFINED` (infra suspects).
    Order: downstream, upstream on RHEL, CentOS; then the longest streak.
 3. **fetch and trim**: downloads the FAIL report (no login needed) and keeps the
-   error message, the traceback tail and a filtered NetworkManager journal
-   (warnings, errors and info lines about the failing device, no trace/debug).
+   error message, the traceback (without the list of steps that follows it), the
+   last commands that exited with a non-zero code (many failures have an empty
+   assertion message and the cause is only a failed `ping6` or similar there) and
+   a filtered NetworkManager journal (warnings, errors and info lines about the
+   failing device, no trace/debug).
 4. **context** (read only, optional): the Jira tickets named in the tags of the
    scenario (`@RHEL-...`, `@NMT-...`): status, fix version, the build that has
    the fix, errata, linked issues, and the merge requests of the fix. The tested
@@ -85,12 +88,61 @@ Endpoint `https://api.enmaas.devshift.net/v1` (OpenAI compatible).
   `--key-file` overrides. A leaked key can be revoked at
   https://devservices.dpp.openshift.com/support/enmaas.
 
-Measured on 2026-12-11 (3 failures): Inkling answers in about 6 s, returns valid
-JSON and did not invent evidence. Results matched the manual analysis
-(`backport_or_gate` for a new test that expects a fix missing in the package,
-`environment` for the simulated wifi, `unknown` when the log is too thin).
-This is a small sample. Watch the reports for wrong confident answers and switch
-the primary model to Muse Spark if Inkling is not good enough.
+### Evaluation on past failures (2026-12-11)
+
+`contrib/nmci_watcher/evaluate.py` replays failures from the history of the cache
+as they looked on the day (streak from the builds up to that build, no Jira or
+merge request context, no per-test statistics), asks every model, asks the first
+model once more, and writes `eval.md` and `eval.json`. What happened to the
+failure later (repeated, passed again) is stored next to the answers but never
+given to the model.
+
+First run, 20 failures (`--seed 1`), before the "failed commands" were added to
+the excerpt:
+
+| | Inkling-2-Small | Muse Spark | Inkling, second run |
+|---|---|---|---|
+| usable JSON | 85 % | 65 % | 80 % |
+| quoted evidence found in the log | 100 % of the usable | 100 % of the usable | 100 % of the usable |
+| risky advice | 0 % | 0 % | 10 % |
+| category `unknown` | 55 % | 85 % | 55 % |
+| confidence high | 0 % | 10 % | 0 % |
+
+Same category twice (Inkling): 70 %. The two models agree in 55 %.
+
+What it showed:
+- **Empty answers are a token budget problem.** Both models spend the whole
+  `max_tokens` (3000) on reasoning and stop with `finish_reason=length` and an
+  empty `content`. Reproduced on the same case 3 times for each model. This is the
+  reason for most of the "no valid JSON" results. Fix first (more tokens, or ask
+  for short reasoning), then measure again.
+- **No invented evidence** in any usable answer, and no advice to weaken a test
+  except once (flagged by the check).
+- **Many `unknown` answers were honest.** The excerpt had no information, for
+  example an empty `ASSERT FAILED:` (the real failure was a `ping6` with 100 %
+  packet loss in the Commands sections), a `NOBOOT` result of a dracut VM without
+  console output, or an after-scenario hook that failed on "important AVCs"
+  without the AVCs. The failed commands were added after this run, not measured yet.
+- Muse Spark is worse than Inkling here (more empty answers, more `unknown`).
+  Keep it as the fallback only.
+- Inkling never answers with high confidence. That is fine, the report shows the
+  confidence and the evidence.
+
+Known causes, to label the evaluation set (`eval.json` rows are in
+`~/.config/opencode/worklog/nmci-watcher-eval-2026-12-11/`):
+- The `both_side_NM_libreswan_*` failures of that period were a bug in
+  `brew_packages` that pulled ELN 1.60 packages, which have a different glibc
+  dependency. That is a packaging/infra problem, not NetworkManager and not the
+  test. The models said `infra`/`environment` for two of the three and `unknown`
+  for the third.
+- `ipv6_prefix_delegation_managed_pd_only` on RHEL 9.9: the gate `@ver/rhel/9+=1.54.4.4`
+  also matched the `el9_9` stream, where the fix is not present (RHEL-210893 is
+  fixed in `1.54.4-4.el9`, 9.10). Handled by NetworkManager-ci!2203.
+
+Limits of this evaluation: 20 cases, one seed, no labels made by hand for most
+of them, no Jira context. Repeat it after each change of the prompt, the excerpt
+or the model, and keep the criteria: usable JSON at least 95 %, no invented
+evidence, `unknown` at most 40 %, same category twice at least 85 %.
 
 ## Running
 

@@ -63,6 +63,8 @@ class Client:
         self.session = session or requests.Session()
         self.sleep = sleep
         self.calls = 0
+        self.last_finish = None
+        self.last_tokens = None
 
     def chat(self, model: str, system: str, user: str) -> str:
         payload = {
@@ -96,7 +98,11 @@ class Client:
             if resp.status_code != 200:
                 raise ModelError(f"HTTP {resp.status_code}")
             try:
-                return resp.json()["choices"][0]["message"].get("content") or ""
+                body = resp.json()
+                choice = body["choices"][0]
+                self.last_finish = choice.get("finish_reason")
+                self.last_tokens = (body.get("usage") or {}).get("completion_tokens")
+                return choice["message"].get("content") or ""
             except (ValueError, KeyError, IndexError) as exc:
                 raise ModelError("unexpected response format") from exc
         raise ModelError(f"gave up after retries ({last})")
@@ -174,6 +180,8 @@ def build_user_prompt(facts: str, excerpt: Excerpt) -> str:
     parts = ["FACTS:", facts, "", "LOG:", "error message:", excerpt.error_text]
     if excerpt.traceback_tail:
         parts += ["traceback (tail):", excerpt.traceback_tail]
+    if excerpt.commands:
+        parts += ["", "last commands with a non-zero exit code:", excerpt.commands]
     if excerpt.journal:
         parts += ["", "NetworkManager journal (filtered):", excerpt.journal]
     return "\n".join(parts)
@@ -247,7 +255,9 @@ def triage(
     system = system or load_system_prompt()
     facts = build_facts(finding, excerpt, scenarios, extra)
     user = build_user_prompt(facts, excerpt)
-    log = "\n".join([excerpt.error_text, excerpt.traceback_tail, excerpt.journal])
+    log = "\n".join(
+        [excerpt.error_text, excerpt.traceback_tail, excerpt.commands, excerpt.journal]
+    )
     errors = []
     for model in models:
         for _ in range(2):
@@ -261,7 +271,10 @@ def triage(
                 out = check_result(result, facts, log)
                 out["model"] = model
                 return out
-            errors.append(f"{model}: no valid JSON, got {text[:100]!r}")
+            errors.append(
+                f"{model}: no valid JSON, got {text[:100]!r} "
+                f"(finish={client.last_finish}, tokens={client.last_tokens})"
+            )
     out = unknown_result("The model gave no usable answer: " + "; ".join(errors))
     out["model"] = None
     return out

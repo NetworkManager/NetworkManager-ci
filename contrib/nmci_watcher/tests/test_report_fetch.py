@@ -79,3 +79,54 @@ def test_journal_cap_keeps_head_and_tail():
     lines = text.splitlines()
     assert len(lines) == 31
     assert "problem number 0" in lines[0] and "problem number 499" in lines[-1]
+
+
+COMMANDS = """--------------------------------------------------
+(128) Command `ip route`
+['ip', 'route'] returned 0 in 0.002s
+STDOUT:
+default via 1.2.3.4
+
+--------------------------------------------------
+(130) Command `ping6 -c 2 fd01:aaa1::1`
+['ping6', '-c', '2', 'fd01:aaa1::1'] returned 1 in 11.018s
+STDOUT:
+PING fd01:aaa1::1 56 data bytes
+2 packets transmitted, 0 received, 100% packet loss
+
+--------------------------------------------------
+"""
+
+
+def html_with_commands_and_steps():
+    data = base64.b64encode(gzip.compress(COMMANDS.encode())).decode()
+    return f"""<html><body>
+<div>Error Message</div><div>ASSERT FAILED:</div>
+<div>Error Traceback</div>
+<div>Traceback (most recent call last):</div>
+<div>  File "features/steps/commands.py", line 1021, in ping6_domain</div>
+<div>    assert rc == 0</div>
+<div>AssertionError</div>
+<div></div>
+<div>SKIP</div><div>Then</div><div>Ping6</div><div>"fd01:aaa2::1"</div>
+<div>PASS</div><div>After</div><div>scenario</div>
+<div>(131) Status After Scenario</div>
+<div class="embed-button" id="embed_button_c1">(130) Commands</div>
+<pre id="embed_c1"><span compressed="true" mime="text/plain" data="{data}"></span></pre>
+</body></html>"""
+
+
+def test_failed_commands_are_added_and_step_list_is_not_in_the_traceback():
+    ex = report_fetch.make_excerpt(html_with_commands_and_steps())
+    assert "ping6 -c 2 fd01:aaa1::1" in ex.commands
+    assert "exit 1 in 11.018s" in ex.commands
+    assert "100% packet loss" in ex.commands
+    assert "ip route" not in ex.commands
+    assert "assert rc == 0" in ex.traceback_tail
+    assert "Ping6" not in ex.traceback_tail and "SKIP" not in ex.traceback_tail
+
+
+def test_old_cached_excerpt_without_commands_still_loads():
+    data = report_fetch.make_excerpt(make_html()).to_dict()
+    del data["commands"]
+    assert report_fetch.Excerpt(**data).commands == ""

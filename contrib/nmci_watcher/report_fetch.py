@@ -17,6 +17,17 @@ from typing import List, Optional
 
 from bs4 import BeautifulSoup
 
+COMMAND_RE = re.compile(
+    r"^-{10,}\n"
+    r"\((?P<index>[\d.,]+)\) Command `(?P<cmd>.*?)`\n"
+    r"[^\n]*returned (?P<rc>-?\d+) in (?P<duration>[\d.]+)s[^\n]*\n"
+    r"(?P<output>.*?)"
+    r"(?=^-{10,}\n(?:\([\d.,]+\) Command |\s*\Z)|\Z)",
+    re.DOTALL | re.MULTILINE,
+)
+TRACE_END = re.compile(r"\n\s*\n(?:SKIP|PASS|FAIL|PASSED|FAILED)\b")
+MAX_FAILED_COMMANDS = 3
+COMMAND_OUTPUT_LINES = 6
 MAX_MESSAGE_LINES = 25
 TRACEBACK_TAIL = 12
 JOURNAL_CAP = 80
@@ -57,6 +68,7 @@ class Excerpt:
     nm_version: Optional[str]
     device: Optional[str]
     hint: str
+    commands: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -97,6 +109,36 @@ def _find_section(soup, label_regex: str) -> Optional[str]:
             if pre is not None:
                 return _section_text(pre)
     return None
+
+
+def failed_commands(soup) -> str:
+    """The last commands that exited with a non-zero code, with a bit of output.
+
+    Many failures have an empty assertion message and the real cause is only
+    visible in the Commands sections (a ping that lost all packets, ...).
+    """
+    found = []
+    for button in soup.find_all("div", class_="embed-button"):
+        if "Command" not in button.get_text(strip=True):
+            continue
+        hash_part = button.get("id", "").replace("embed_button_", "")
+        pre = soup.find("pre", id=f"embed_{hash_part}")
+        if pre is None:
+            continue
+        for m in COMMAND_RE.finditer(_section_text(pre) + "\n\n"):
+            if int(m.group("rc")) != 0:
+                found.append(m)
+    lines = []
+    for m in found[-MAX_FAILED_COMMANDS:]:
+        out = [
+            x.rstrip()[:LINE_CAP] for x in m.group("output").splitlines() if x.strip()
+        ]
+        lines.append(
+            f"({m.group('index')}) exit {m.group('rc')} in {m.group('duration')}s: "
+            f"{m.group('cmd')[:LINE_CAP]}"
+        )
+        lines += ["    " + x for x in out[:COMMAND_OUTPUT_LINES]]
+    return "\n".join(lines)
 
 
 def _clean_lines(text: str) -> List[str]:
@@ -151,6 +193,7 @@ def make_excerpt(html: str) -> Excerpt:
     soup = BeautifulSoup(html, "lxml")
     chunk = _error_chunk(soup)
     message, _, trace = chunk.partition("Error Traceback")
+    trace = TRACE_END.split(trace, maxsplit=1)[0]
     message = message.replace("Error Message", "", 1)
     lines = _clean_lines(message)
     if len(lines) > MAX_MESSAGE_LINES:
@@ -171,6 +214,7 @@ def make_excerpt(html: str) -> Excerpt:
         error_text=error_text,
         traceback_tail=traceback_tail,
         journal=journal_excerpt(nm_log, device),
+        commands=failed_commands(soup),
         nm_version=version.group(1) if version else None,
         device=device,
         hint=hint_for(chunk),
