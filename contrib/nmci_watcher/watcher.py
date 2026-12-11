@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""NMCI watcher: find failing RHEL/CentOS tests, triage them, write a report.
+
+Read only: it never runs tests, never pushes and never changes the repo.
+See docs/nmci-watcher.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+from typing import Dict, List
+
+import collect
+import detect
+import render
+import report_fetch
+import state as state_mod
+import testinfo
+import triage
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+log = logging.getLogger("nmci_watcher")
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--source",
+        default=os.path.expanduser("~/public_html/nm_ci_stats"),
+        help="nm_ci_stats directory or http(s) base URL (conf.js and cache/)",
+    )
+    p.add_argument("--state-dir", default=os.path.expanduser("~/nmci-watch"))
+    p.add_argument(
+        "--out-dir",
+        help="where to write YYYY-MM-DD.md and latest.md "
+        "(default: <source>/watcher if source is a directory)",
+    )
+    p.add_argument(
+        "--no-llm", action="store_true", help="skip report download and model"
+    )
+    p.add_argument(
+        "--stdout", action="store_true", help="print the report, write nothing"
+    )
+    p.add_argument("--key-file", help="EnMaaS key file (or env ENMAAS_API_KEY)")
+    p.add_argument(
+        "--model", action="append", help="model, repeatable (first is primary)"
+    )
+    p.add_argument("--max-calls", type=int, default=30, help="limit of model requests")
+    p.add_argument("--only", action="append", help="analyse only this test, repeatable")
+    p.add_argument("--verify-tls", action="store_true")
+    p.add_argument("--repo", default=REPO_ROOT, help="NetworkManager-ci checkout")
+    p.add_argument("-v", "--verbose", action="store_true")
+    return p.parse_args(argv)
+
+
+def analyse(args, detection, st, warnings) -> tuple:
+    results: Dict[str, dict] = {}
+    errors: Dict[str, str] = {}
+    client = None
+    if not args.no_llm:
+        key = triage.read_key(args.key_file)
+        if key:
+            client = triage.Client(key)
+        else:
+            warnings.append("no EnMaaS key found, failures were not classified")
+    models = args.model or triage.MODELS
+    system = triage.load_system_prompt()
+    for finding in detection.findings:
+        if args.only and finding.test not in args.only:
+            continue
+        url = finding.primary.report_url
+        if args.no_llm:
+            continue
+        if not url:
+            errors[finding.test] = "no report URL in the cache"
+            continue
+        cached = st.excerpts.get(url)
+        try:
+            if cached:
+                excerpt = report_fetch.Excerpt(**cached["data"])
+            else:
+                html = report_fetch.fetch_html(url, args.verify_tls)
+                excerpt = report_fetch.make_excerpt(html)
+                st.excerpts[url] = {"data": excerpt.to_dict(), "ts": _now()}
+        except report_fetch.FetchError as exc:
+            errors[finding.test] = str(exc)
+            continue
+        if client is None:
+            continue
+        key = triage.cache_key(finding, excerpt)
+        hit = st.get_triage(key)
+        if hit:
+            results[finding.test] = hit
+            continue
+        if client.calls >= args.max_calls:
+            errors[finding.test] = "model call limit reached"
+            continue
+        scenarios = testinfo.find_scenarios(args.repo, finding.test)
+        result = triage.triage(client, finding, excerpt, scenarios, models, system)
+        results[finding.test] = result
+        if result.get("model"):
+            st.put_triage(key, result)
+    return results, errors
+
+
+def _now() -> float:
+    import time
+
+    return time.time()
+
+
+def write_report(text: str, out_dir: str) -> str:
+    import datetime
+
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, f"{datetime.date.today():%Y-%m-%d}.md")
+    for target in (path, os.path.join(out_dir, "latest.md")):
+        with open(target, "w", encoding="utf-8") as f:
+            f.write(text)
+    return path
+
+
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+    st = state_mod.State(os.path.join(args.state_dir, "state.json"))
+    source = collect.Source(args.source, args.verify_tls)
+    statuses = collect.collect(source)
+    warnings: List[str] = [
+        f"{s.project.name}: {s.warning}" for s in statuses if s.warning
+    ]
+    detection = detect.detect(statuses, st.seen)
+    log.info("%d failing test(s)", len(detection.findings))
+    results, errors = analyse(args, detection, st, warnings)
+    text = render.render(detection, results, errors, warnings)
+    if args.stdout:
+        print(text)
+        return 0
+    out_dir = args.out_dir
+    if not out_dir and not source.is_http:
+        out_dir = os.path.join(args.source, "watcher")
+    if not out_dir:
+        out_dir = os.path.join(args.state_dir, "reports")
+    path = write_report(text, out_dir)
+    log.info("report written to %s", path)
+    st.mark_seen(detect.record_key(r) for f in detection.findings for r in f.records)
+    for key in detection.resolved:
+        st.seen.pop(key, None)
+    st.purge()
+    st.save()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

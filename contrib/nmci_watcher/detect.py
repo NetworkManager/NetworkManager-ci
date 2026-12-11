@@ -1,0 +1,70 @@
+"""Turn the collected failures into prioritised findings (no model involved)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Dict, List, Set
+
+from collect import KIND_RANK, FailureRecord, ProjectStatus
+
+
+@dataclass
+class Finding:
+    test: str
+    records: List[FailureRecord]
+    flags: Set[str] = field(default_factory=set)
+
+    @property
+    def max_streak(self) -> int:
+        return max(r.streak for r in self.records)
+
+    @property
+    def kind_rank(self) -> int:
+        return min(KIND_RANK[r.kind] for r in self.records)
+
+    @property
+    def primary(self) -> FailureRecord:
+        """The record that is analysed: downstream first, then longest streak."""
+        return sorted(
+            self.records, key=lambda r: (KIND_RANK[r.kind], -r.streak, r.project)
+        )[0]
+
+
+@dataclass
+class Detection:
+    findings: List[Finding]
+    suspects: List[ProjectStatus]
+    resolved: List[str]
+
+
+def record_key(record: FailureRecord) -> str:
+    return f"{record.project}|{record.test}"
+
+
+def detect(statuses: List[ProjectStatus], seen: Dict[str, dict]) -> Detection:
+    by_test: Dict[str, List[FailureRecord]] = {}
+    current = set()
+    for status in statuses:
+        for record in status.failures:
+            by_test.setdefault(record.test, []).append(record)
+            current.add(record_key(record))
+    findings = []
+    for test, records in by_test.items():
+        finding = Finding(test, records)
+        if any(record_key(r) not in seen for r in records):
+            finding.flags.add("new")
+        if any(r.streak >= 2 or r.permanent for r in records):
+            finding.flags.add("persistent")
+        if any(r.never_passed for r in records):
+            finding.flags.add("never_passed")
+        if all(r.intermittent for r in records):
+            finding.flags.add("intermittent")
+        if len({r.project for r in records}) > 1:
+            finding.flags.add("multi_project")
+        if any(r.kind == "downstream" for r in records):
+            finding.flags.add("downstream")
+        findings.append(finding)
+    findings.sort(key=lambda f: (f.kind_rank, -f.max_streak, f.test))
+    suspects = [s for s in statuses if s.suspect]
+    resolved = sorted(k for k in seen if k not in current)
+    return Detection(findings, suspects, resolved)

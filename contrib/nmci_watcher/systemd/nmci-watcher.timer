@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the NMCI watcher once a day after the stats cache is refreshed
+
+[Timer]
+# The cache files are rewritten around 13:51, check and adjust.
+OnCalendar=*-*-* 14:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

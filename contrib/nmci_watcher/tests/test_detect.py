@@ -1,0 +1,91 @@
+import collect
+import detect
+import state
+
+
+def record(project, kind, test, streak=1, permanent=False, stats=None):
+    return collect.FailureRecord(
+        project=project,
+        project_name=project,
+        kind=kind,
+        test=test,
+        streak=streak,
+        permanent=permanent,
+        bugzilla=None,
+        last_build_id=1,
+        last_build_url="u",
+        first_failed_build=1,
+        report_url=None,
+        stats=stats,
+    )
+
+
+def status(*records, suspect=None):
+    proj = collect.Project(records[0].project, records[0].project, "x", records[0].kind)
+    return collect.ProjectStatus(proj, None, list(records), suspect=suspect)
+
+
+def test_priority_downstream_first_then_streak():
+    statuses = [
+        status(record("c9s", "centos", "t_centos", streak=5)),
+        status(record("up", "upstream", "t_up", streak=3)),
+        status(record("down", "downstream", "t_down", streak=1)),
+        status(record("up2", "upstream", "t_up2", streak=1)),
+    ]
+    result = detect.detect(statuses, {})
+    assert [f.test for f in result.findings] == ["t_down", "t_up", "t_up2", "t_centos"]
+
+
+def test_flags():
+    statuses = [
+        status(record("a", "upstream", "t", streak=1)),
+        status(
+            record(
+                "b", "downstream", "t", streak=3, stats=collect.TestStats(15, 0, 4, 11)
+            )
+        ),
+    ]
+    (finding,) = detect.detect(statuses, {}).findings
+    assert finding.flags == {
+        "new",
+        "persistent",
+        "never_passed",
+        "multi_project",
+        "downstream",
+    }
+    assert finding.primary.project == "b"
+
+
+def test_intermittent_when_it_passes_otherwise():
+    stats = collect.TestStats(27, 25, 2, 0)
+    (finding,) = detect.detect(
+        [status(record("a", "upstream", "t", stats=stats))], {}
+    ).findings
+    assert "intermittent" in finding.flags
+    assert "never_passed" not in finding.flags
+
+
+def test_known_failure_is_not_new_and_resolved_is_reported():
+    statuses = [status(record("a", "upstream", "t"))]
+    seen = {"a|t": {}, "b|gone": {}}
+    result = detect.detect(statuses, seen)
+    assert "new" not in result.findings[0].flags
+    assert result.resolved == ["b|gone"]
+
+
+def test_suspects():
+    st = status(record("a", "upstream", "t"), suspect="no test passed (pass=0)")
+    assert detect.detect([st], {}).suspects == [st]
+
+
+def test_state_roundtrip_and_purge(tmp_path):
+    path = str(tmp_path / "sub" / "state.json")
+    st = state.State(path)
+    st.mark_seen(["a|t"], now=1000)
+    st.put_triage("h", {"category": "flaky"}, now=1000)
+    st.save()
+    again = state.State(path)
+    assert again.seen["a|t"]["first_seen"] == 1000
+    assert again.get_triage("h")["category"] == "flaky"
+    again.purge(now=1000 + 30 * 86400)
+    assert again.seen == {} and again.triage == {}
