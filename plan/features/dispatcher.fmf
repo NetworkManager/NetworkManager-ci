@@ -17,3 +17,4 @@ discover:
         - /tests/dispatcher_device_handler_dummy
         - /tests/dispatcher_device_handler_dummy_in_bond
         - /tests/dispatcher_device_handler_geneve
+        - /tests/dispatcher_prepare

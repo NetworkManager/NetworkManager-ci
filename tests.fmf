@@ -5263,6 +5263,9 @@ link:
     order+: 19015
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-5004
+/dispatcher_prepare:
+    id: c75d98bd-20e5-5aa9-a704-3e1e83b56bca
+    order+: 19016
 /add_adsl_connection_novice_mode:
     id: 6dd5ea56-03a5-59df-bb97-c50db7828f2d
     order+: 20000
@@ -9134,8 +9137,11 @@ link:
     order+: 69005
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-5831
+/NetworkManager-dcb/dispatcher_prepare_rebind_drv:
+    id: a0d012e9-54ac-504d-8ea8-1f3614aea1c9
+    order+: 69006
 /NetworkManager-dcb/dpdk_teardown:
     id: 8039fc40-3bb2-571e-93b4-e930fd0dc84d
-    order+: 69006
+    order+: 69007
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-5832

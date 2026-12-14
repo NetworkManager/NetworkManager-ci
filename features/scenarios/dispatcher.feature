@@ -464,3 +464,22 @@ Feature: NM: dispatcher
       """
      * Execute "nmstatectl apply /tmp/change_global_dns.yaml"
      Then "NM_DISPATCHER_ACTION=dns-change" is not visible in journal in "10" seconds
+
+
+    @RHEL-291131
+    @ver+=1.59.3
+    @permissive @disp
+    @dispatcher_prepare
+    Scenario: NM - dispatcher - prepare
+    * Bring "down" connection "testeth1" ignoring error
+    * Write dispatcher "prepare.d/98-disp" file with params
+      """
+      [ "$CONNECTION_ID" = testeth1 ] || exit 0
+      [ "$2" = prepare ] || exit 1
+      [ "$DEVICE_IFACE" = eth1 ] || exit 1
+      state=$(LC_ALL=C nmcli -w 5 -g GENERAL.STATE device show eth1) || exit 1
+      [ "${state%% *}" = 40 ] || exit 1
+      echo prepare-checked >> /tmp/dispatcher.txt
+      """
+    * Bring "up" connection "testeth1"
+    Then "prepare-checked" is visible with command "cat /tmp/dispatcher.txt"

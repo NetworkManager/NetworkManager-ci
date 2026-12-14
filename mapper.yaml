@@ -2364,6 +2364,8 @@ testmapper:
         feature: dispatcher
     - dispatcher_device_handler_geneve:
         feature: dispatcher
+    - dispatcher_prepare:
+        feature: dispatcher
     - add_adsl_connection_novice_mode:
         feature: adsl
     - add_adsl_connection:
@@ -4060,6 +4062,7 @@ testmapper:
         feature: ovs
     - add_dpdk_port_lsc_interrupt:
         feature: ovs
+    - dispatcher_prepare_rebind_drv:
+        feature: ovs
     - dpdk_teardown:
         feature: ovs
-

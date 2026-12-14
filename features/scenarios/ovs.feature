@@ -2216,6 +2216,122 @@ interfaces:
     Then Expect "DHCP-Message .*53.*, length 1: Release" in children in "10" seconds
 
 
+    @RHEL-291131
+    @ver+=1.59.3
+    @permissive @openvswitch @dpdk
+    @dispatcher_prepare_rebind_drv
+    Scenario: NM - OVS - prepare script rebinds VF before DPDK attachment
+    # using `Execute "echo..."` to inject PCI addr from dpdk fixture into scripts
+    # prepare deferred cleanup before any driver change to avoid it being skipped if test fails
+    * Write file "/tmp/nmci-dispatcher-vf-restore.sh" with content
+        """
+        #!/bin/bash
+        set -eu
+
+        """
+    * Execute "echo 'pci=<noted:sriov_dev1_id>' >> /tmp/nmci-dispatcher-vf-restore.sh"
+    * Append lines to file "/tmp/nmci-dispatcher-vf-restore.sh"
+        """
+        dev=/sys/bus/pci/devices/$pci
+        systemctl stop ovs-vswitchd
+        dpdk-devbind.py --bind=vfio-pci "$pci"
+        [ "$(basename "$(readlink -f "$dev/driver")")" = vfio-pci ]
+        """
+    # priority 5 runs before the ordinary tag cleanup at priority 10
+    * Cleanup execute "bash /tmp/nmci-dispatcher-vf-restore.sh" with timeout "30" seconds and priority "5"
+    # rebind VF back to normal driver, undoing dpdk rebinding which interferes with this test
+    * Write file "/tmp/nmci-dispatcher-vf-prepare.sh" with content
+        """
+        #!/bin/bash
+        set -eu
+
+        """
+    * Execute "echo 'pci=<noted:sriov_dev1_id>' >> /tmp/nmci-dispatcher-vf-prepare.sh"
+    * Append lines to file "/tmp/nmci-dispatcher-vf-prepare.sh"
+        """
+        dev=/sys/bus/pci/devices/$pci
+        systemctl stop ovs-vswitchd
+        [ "$(basename "$(readlink -f "$dev/driver")")" = vfio-pci ]
+        printf '\n' > "$dev/driver_override"
+        printf '%s\n' "$pci" > "$dev/driver/unbind"
+        modprobe "$(cat "$dev/modalias")"
+        printf '%s\n' "$pci" > /sys/bus/pci/drivers_probe
+        udevadm settle
+        [ -L "$dev/driver" ]
+        [ "$(basename "$(readlink -f "$dev/driver")")" != vfio-pci ]
+        for netdev in "$dev"/net/*; do
+            [ -e "$netdev" ]
+            iface=${netdev##*/}
+            nmcli device set "$iface" managed no
+            ip link set dev "$iface" down
+        done
+        """
+    * Execute "bash /tmp/nmci-dispatcher-vf-prepare.sh"
+    * Execute "systemctl start ovs-vswitchd"
+    Then "true" is visible with command "ovs-vsctl --timeout=5 get Open_vSwitch . dpdk_initialized" in "30" seconds
+    * Add "ovs-bridge" connection named "test-dpdk-br" for device "testbr0" with options "autoconnect no ovs-bridge.datapath-type netdev"
+    * Add "ovs-port" connection named "test-dpdk-port" for device "testport0" with options "autoconnect no conn.master testbr0"
+    * Add "ovs-interface" connection named "test-dpdk-if" for device "testdpdk0" with options
+        """
+        autoconnect no conn.master testport0
+        ovs-interface.type dpdk
+        ovs-dpdk.devargs <noted:sriov_dev1_id>
+        ipv4.method disabled ipv6.method disabled
+        """
+    * Write file "/etc/NetworkManager/dispatcher.d/prepare.d/98-disp" with content
+        """
+        #!/bin/bash
+        set -eu
+
+        """
+    * Execute "echo 'pci=<noted:sriov_dev1_id>' >> /etc/NetworkManager/dispatcher.d/prepare.d/98-disp"
+    * Append lines to file "/etc/NetworkManager/dispatcher.d/prepare.d/98-disp"
+        """
+        dev=/sys/bus/pci/devices/$pci
+
+        [ "${CONNECTION_ID-}" = test-dpdk-if ] || exit 0
+        [ "$2" = prepare ]
+        [ "$DEVICE_IFACE" = testdpdk0 ]
+        # verify that NM dev is in PREPARE
+        state=$(LC_ALL=C nmcli -w 5 -g GENERAL.STATE device show testdpdk0)
+        [ "${state%% *}" = 40 ]
+        # verify that OVS has not created the interface row yet, before rebinding
+        entry=$(ovs-vsctl --timeout=5 --bare --columns=name find Interface name=testdpdk0)
+        [ -z "$entry" ]
+        # verify that NM conn targets expected VF
+        [ "$pci" = "$(nmcli -w 5 --escape no -g ovs-dpdk.devargs connection show "$CONNECTION_UUID")" ]
+        # verify that VF is bound to normal driver
+        [ -L "$dev/driver" ]
+        [ "$(basename "$(readlink -f "$dev/driver")")" != vfio-pci ]
+        for netdev in "$dev"/net/*; do
+            [ -e "$netdev" ]
+        done
+        # rebind
+        trap 'printf "\n" > "$dev/driver_override"' EXIT
+        printf 'vfio-pci\n' > "$dev/driver_override"
+        printf '%s\n' "$pci" > "$dev/driver/unbind"
+        printf '%s\n' "$pci" > /sys/bus/pci/drivers_probe
+        # verify that VF is bound to vfio-pci
+        [ "$(basename "$(readlink -f "$dev/driver")")" = vfio-pci ]
+        # verify that OVS has not created the interface row yet, after rebinding
+        entry=$(ovs-vsctl --timeout=5 --bare --columns=name find Interface name=testdpdk0)
+        [ -z "$entry" ]
+        echo bound-in-prepare >> /tmp/dispatcher.txt
+        """
+    * Execute "chmod 0755 /etc/NetworkManager/dispatcher.d/prepare.d/98-disp"
+    # for cleanup
+    * Write file "/tmp/dispatcher.txt" with content
+        """
+        """
+    * Bring "up" connection "test-dpdk-if"
+    # check that script has been successfully executed exactly once
+    * Execute "test "$(grep -cx bound-in-prepare /tmp/dispatcher.txt)" = 1"
+    # check that VF is still bound to vfio-pci
+    * Execute "test "$(basename "$(readlink -f /sys/bus/pci/devices/<noted:sriov_dev1_id>/driver)")" = vfio-pci"
+    Then "^ready$" is visible with command "port=$(ovs-vsctl --timeout=5 get Interface testdpdk0 ofport) && error=$(ovs-vsctl --timeout=5 get Interface testdpdk0 error) && if test "$port" -gt 0 && test "$error" = '[]'; then echo ready; else ovs-vsctl --timeout=5 --columns=name,ofport,error,status list Interface testdpdk0; fi" in "40" seconds
+    Then "testdpdk0" is visible with command "ovs-appctl dpif/show"
+
+
     @dpdk_remove
     @dpdk_teardown
     Scenario: teardown dpdk setup

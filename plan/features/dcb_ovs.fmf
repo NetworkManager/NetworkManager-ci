@@ -7,4 +7,5 @@ discover:
         - /tests/NetworkManager-dcb/add_dpdk_bond_sriov
         - /tests/NetworkManager-dcb/add_dpdk_port_with_mtu
         - /tests/NetworkManager-dcb/add_dpdk_port_lsc_interrupt
+        - /tests/NetworkManager-dcb/dispatcher_prepare_rebind_drv
         - /tests/NetworkManager-dcb/dpdk_teardown
