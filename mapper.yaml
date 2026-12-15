@@ -79,13 +79,13 @@ beaker-hardware:
       NetworkManager-infiniband:
         - x86_64:
             hostname: |
-              rdma-perf-08.rdma.lab.eng.rdu2.redhat.com
-              rdma-perf-09.rdma.lab.eng.rdu2.redhat.com
-              rdma-qe-40.rdma.lab.eng.rdu2.redhat.com
-              rdma-qe-41.rdma.lab.eng.rdu2.redhat.com
-              rdma-qe-42.rdma.lab.eng.rdu2.redhat.com
-              rdma-qe-43.rdma.lab.eng.rdu2.redhat.com
-              rdma-qe-32.rdma.lab.eng.rdu2.redhat.com
+              rdma-perf-08.rdma.eng.rdu2.dc.redhat.com
+              rdma-perf-09.rdma.eng.rdu2.dc.redhat.com
+              rdma-qe-40.rdma.eng.rdu2.dc.redhat.com
+              rdma-qe-41.rdma.eng.rdu2.dc.redhat.com
+              rdma-qe-42.rdma.eng.rdu2.dc.redhat.com
+              rdma-qe-43.rdma.eng.rdu2.dc.redhat.com
+              rdma-qe-32.rdma.eng.rdu2.dc.redhat.com
 
       NetworkManager-gsm:
         - x86_64:
