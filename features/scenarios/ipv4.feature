@@ -513,6 +513,36 @@ Feature: nmcli: ipv4
     Then "nexthop via 192.168.3.11 dev dummy0 weight 5" is visible with command "ip route"
 
 
+    @RHEL-317275
+    @ver+=1.59.4
+    @ignore_backoff_message
+    @logging_info_only
+    @ipv4_route_restore_after_netlink_burst
+    Scenario: nmcli - ipv4 - routes - restore routes on reactivation after a netlink burst
+    * Commentary
+        """
+        Reactivation removes the address of dummy0, and the kernel deletes the
+        static routes with it without RTM_DELROUTE. NM must notice that and add
+        them again, also after a burst of veth deletions made it re-read the
+        IPv4 routes twice in one netlink batch.
+        """
+    * Cleanup namespace "nmrepro"
+    * Cleanup device "nmrepro-ipvs"
+    * Add "dummy" connection named "con_ipv4" for device "dummy0" with options
+          """
+          ipv4.method manual
+          ipv4.addresses 192.0.2.1/24
+          ipv4.routes '198.51.100.0/24 192.0.2.254, 203.0.113.0/24 192.0.2.254'
+          ipv6.method disabled
+          """
+    Then "198.51.100.0/24 via 192.0.2.254" is visible with command "ip -4 route show dev dummy0" in "5" seconds
+     And "203.0.113.0/24 via 192.0.2.254" is visible with command "ip -4 route show dev dummy0"
+    * Execute reproducer "repro_rhel317275.sh"
+    * Bring "up" connection "con_ipv4"
+    Then "198.51.100.0/24 via 192.0.2.254" is visible with command "ip -4 route show dev dummy0"
+     And "203.0.113.0/24 via 192.0.2.254" is visible with command "ip -4 route show dev dummy0"
+
+
     @rhbz1373698
     @ver+=1.8.0
     @restart_if_needed

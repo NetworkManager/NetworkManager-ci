@@ -2113,792 +2113,795 @@ link:
     order+: 8022
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4418
+/ipv4_route_restore_after_netlink_burst:
+    id: 0bf7bb14-e5e0-55a8-9fec-878d7ce04e46
+    order+: 8023
 /ipv4_route_set_route_with_src_new_syntax:
     id: 955b425f-d29d-52ad-a49a-59685f35c745
-    order+: 8023
+    order+: 8024
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4419
 /ipv4_route_set_route_with_src_new_syntax_restart_persistence:
     tag: ['gate']
     id: 1572a269-ac2c-5c5e-9806-fbcaaf6a6549
-    order+: 8024
+    order+: 8025
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4420
 /no_metric_route_connection_restart_persistence:
     id: 7644629a-81e1-5ffa-83f3-cd2543ed944f
-    order+: 8025
+    order+: 8026
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4421
 /ipv4_route_externally_set_route_with_table:
     tag: ['gate']
     id: d370ee41-c363-5227-8991-ffd0002d6842
-    order+: 8026
+    order+: 8027
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4422
 /ipv4_route_externally_set_route_with_table_and_reapply:
     id: d737df47-fe80-5283-9234-6f308d480523
-    order+: 8027
+    order+: 8028
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4423
 /ipv4_restore_default_route_externally:
     id: 3c320782-23de-514f-87ad-e2b7921c709e
-    order+: 8028
+    order+: 8029
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4424
 /ipv4_route_remove_basic_route:
     tag: ['gate']
     id: 079e6a6a-ef61-521c-b445-ce8524a1aafd
-    order+: 8029
+    order+: 8030
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4425
 /ipv4_route_set_device_route:
     tag: ['gate']
     id: ed004658-8332-50ec-85c9-c91ae2a15dd6
-    order+: 8030
+    order+: 8031
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4426
 /ipv4_host_destination_route:
     tag: ['gate']
     id: 61b4e03f-61c6-53c8-a297-c9ec7489660b
-    order+: 8031
+    order+: 8032
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4427
 /preserve_route_to_generic_device:
     id: 8a0c641d-afe8-51b6-b0b5-839517781a74
-    order+: 8032
+    order+: 8033
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4428
 /ipv4_route_set_invalid_non_IP_route:
     id: 87a32e7b-2b9a-59e9-a409-08157fdfb2e2
-    order+: 8033
+    order+: 8034
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4429
 /ipv4_route_set_invalid_missing_gw_route:
     id: 1c62a7ac-6ee1-5ae8-8b9b-d7b2054d2dab
-    order+: 8034
+    order+: 8035
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4430
 /ipv4_routes_not_reachable:
     id: 252cd4a3-92d9-5618-9bdc-fa471c1dffb4
-    order+: 8035
+    order+: 8036
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4431
 /ipv4_dns_manual:
     id: 4b133540-f3f2-59f0-9e5b-6121cbe40990
-    order+: 8036
+    order+: 8037
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4432
 /ipv4_dns_manual_when_method_auto:
     id: 759032da-8d00-5420-9a94-593836f51834
-    order+: 8037
+    order+: 8038
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4433
 /ipv4_dns_manual_when_ignore_auto_dns:
     id: d26ceb4e-2bd1-5326-b559-b66feac9afd0
-    order+: 8038
+    order+: 8039
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4434
 /ipv4_ignore_resolveconf_with_ignore_auto_dns:
     tag: ['gate']
     id: 90dd4785-ec84-5330-a283-542855d86e05
-    order+: 8039
+    order+: 8040
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4435
 /ipv4_ignore_resolveconf_with_ignore_auto_dns_var1:
     id: a2d5d722-0d8c-5e1f-b87a-188f05afe5a6
-    order+: 8040
+    order+: 8041
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4436
 /ipv4_ignore_resolveconf_with_ignore_auto_dns_var2:
     id: 5e1fd20f-3e43-582e-ace4-8fbcda309de7
-    order+: 8041
+    order+: 8042
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4437
 /ipv4_ignore_resolveconf_with_ignore_auto_dns_var3:
     id: 4ade7843-5577-538e-a19f-a1b1496e8a69
-    order+: 8042
+    order+: 8043
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4438
 /ipv4_dns_resolvconf_symlinked:
     id: d44e257b-eb18-5c06-929a-d92069079364
-    order+: 8043
+    order+: 8044
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4439
 /ipv4_dns_resolvconf_file:
     id: 3077db6c-19be-5164-a9b6-9da36c838527
-    order+: 8044
+    order+: 8045
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4440
 /ipv4_dns_add_another_one:
     tag: ['gate']
     id: 20bc64fc-8256-5a51-9ce5-7c61944eaad4
-    order+: 8045
+    order+: 8046
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4441
 /ipv4_dns_delete_all:
     tag: ['gate']
     id: 3048d7b0-4129-5137-9712-5a8deeef674f
-    order+: 8046
+    order+: 8047
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4442
 /reload_dns:
     id: 0d3a8293-9f03-5aaf-9046-678efd1f0537
-    order+: 8047
+    order+: 8048
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4443
 /ipv4_dns-search_add:
     tag: ['gate']
     id: 20de7065-9e74-5594-b19e-23c3ed3ac8ad
-    order+: 8048
+    order+: 8049
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4444
 /ipv4_dns-search_remove:
     tag: ['gate']
     id: a0eaa9ae-51db-52bd-b431-8e41ebc4c70b
-    order+: 8049
+    order+: 8050
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4445
 /ipv4_dhcp-hostname_set:
     id: 1252c565-90b7-5471-9417-c1f7a3207f13
-    order+: 8050
+    order+: 8051
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4446
 /nmcli_ipv4_set_fqdn:
     tag: ['gate']
     id: 874b4da6-4ebf-5191-867d-f72f8a53a6d9
-    order+: 8051
+    order+: 8052
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4447
 /nmcli_ipv4_override_fqdn:
     id: 3c5ddf03-059d-5596-aca6-ff66847cc8e9
-    order+: 8052
+    order+: 8053
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4448
 /nmcli_ipv4_override_fqdn_var1:
     id: a96f4134-cfd2-56ef-8d18-619e461725e0
-    order+: 8053
+    order+: 8054
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4449
 /nmcli_ipv4_remove_fqdn:
     id: 0dbdbc57-b71f-573c-8679-52cc5d782194
-    order+: 8054
+    order+: 8055
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4450
 /ipv4_dhcp-hostname_remove:
     id: 681cf9f5-97ff-577a-90b6-6ddffaf6d306
-    order+: 8055
+    order+: 8056
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4451
 /ipv4_do_not_send_hostname:
     id: 5e344256-8738-56d2-a3d1-0a183b18910b
-    order+: 8056
+    order+: 8057
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4452
 /ipv4_send_real_hostname:
     id: cb7183e4-a608-5ae4-b20a-1f4792136b39
-    order+: 8057
+    order+: 8058
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4453
 /ipv4_ignore_sending_real_hostname:
     id: 170b9425-7b17-5107-bd45-cbecb5d01be1
-    order+: 8058
+    order+: 8059
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4454
 /ipv4_add_dns_options:
     id: 17cad27a-fb47-56ac-bf1a-8c01ec25fc4a
-    order+: 8059
+    order+: 8060
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4455
 /ipv4_remove_dns_options:
     id: 7b055c03-4bc2-5722-a5a8-56e36e5e4e01
-    order+: 8060
+    order+: 8061
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4456
 /ipv4_dns-search_ignore_auto_routes:
     id: dd60934a-ba03-51a8-a2e0-8bee7e19f377
-    order+: 8061
+    order+: 8062
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4457
 /ipv4_method_link-local:
     id: 408021a6-0b92-5194-a06b-580f703ac19f
-    order+: 8062
+    order+: 8063
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4458
 /ipv4_link-local_fallback_static:
     id: de50b233-ec41-5bf5-a3b2-a1505d5e248a
-    order+: 8063
+    order+: 8064
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4459
 /ipv4_link-local_fallback_dhcp:
     id: 0c3312cd-3bda-5400-a69e-ade487e0516e
-    order+: 8064
+    order+: 8065
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4460
 /ipv4_dhcp_client_id_set:
     tag: ['gate']
     id: b7095290-03ae-5516-aa94-e3af70612366
-    order+: 8065
+    order+: 8066
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4461
 /ipv4_dhcp_client_id_set_internal:
     id: 7f0187e5-c118-575c-842e-80a76784360c
-    order+: 8066
+    order+: 8067
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4462
 /ipv4_dhcp_client_id_none:
     id: 283bc79a-b609-59d2-a7fb-422f4a2529bb
-    order+: 8067
+    order+: 8068
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4463
 /ipv4_dhcp_client_id_none_internal:
     id: fff25be6-49de-5ab8-8598-2e163857b55f
-    order+: 8068
+    order+: 8069
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4464
 /ipv4_dhcp_client_id_none_dhclient:
     id: 24d32288-c54e-51eb-aac6-b4ac6fbe3526
-    order+: 8069
+    order+: 8070
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4465
 /ipv4_dhcp_client_id_remove:
     tag: ['gate']
     id: b09e9db5-eb70-50bc-8e03-3f9fd21365de
-    order+: 8070
+    order+: 8071
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4466
 /ipv4_set_very_long_dhcp_client_id:
     id: 58f6f2a2-d497-5e3d-8fe3-66b58713f9aa
-    order+: 8071
+    order+: 8072
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4467
 /ipv4_dhcp_client_id_default:
     id: ddcff3a7-f75f-51e9-906c-100f84543c0c
-    order+: 8072
+    order+: 8073
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4468
 /ipv4_dhcp_client_id_default_dhclient_set:
     id: 71337733-eeef-5d6c-8cc5-ba0c4345fe76
-    order+: 8073
+    order+: 8074
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4469
 /ipv4_dhcp_client_id_default_dhclient_unset:
     id: 2ebcb021-cbcf-558d-bc99-9cdb2de5e6ca
-    order+: 8074
+    order+: 8075
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4470
 /ipv4_may-fail_yes:
     tag: ['gate']
     id: 9d9dab9b-ae54-5da2-b1e7-bdfb245fac5e
-    order+: 8075
+    order+: 8076
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4471
 /ipv4_method_disabled:
     tag: ['gate']
     id: 3b063a8d-a49d-588c-8a2f-9d3cec99de3c
-    order+: 8076
+    order+: 8077
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4472
 /ipv4_never-default_set:
     id: e7457d27-3d43-5b0b-a558-18ee388b6676
-    order+: 8077
+    order+: 8078
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4473
 /ipv4_never-default_remove:
     tag: ['gate']
     id: 3a6b8c03-6bd1-5425-b0fe-d5156793c364
-    order+: 8078
+    order+: 8079
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4474
 /ipv4_describe:
     id: d84716cd-b159-51b4-a0a1-be3f01d9af08
-    order+: 8079
+    order+: 8080
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4475
 /check_local_routes:
     id: 87741a4e-991f-524a-9ab7-0e72117613ec
-    order+: 8080
+    order+: 8081
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4476
 /set_mtu_from_DHCP:
     tag: ['gate']
     id: aa3ed58c-ba67-5d79-a2ef-4d6fcf768eff
-    order+: 8081
+    order+: 8082
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4477
 /dhcp-timeout:
     id: 3bd3b614-7739-53a6-8d07-acdf6ee60b72
-    order+: 8082
+    order+: 8083
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4478
 /dhcp-timeout_infinity:
     id: a398225c-199f-574c-8823-419eb9105b1c
-    order+: 8083
+    order+: 8084
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4479
 /dhcp-timeout_default_in_cfg:
     id: 8d43ecdb-3ac7-522c-a33a-723d23a9c7e0
-    order+: 8084
+    order+: 8085
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4480
 /dhcp4_outages_in_various_situation:
     id: 4c9ab120-e51a-5b13-82ac-b710cb3088a9
-    order+: 8085
+    order+: 8086
     duration: 20m
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4481
 /manual_routes_removed:
     id: c29ae621-b4ca-54ef-9c12-4f98344706f9
-    order+: 8086
+    order+: 8087
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4482
 /ipv4_dad:
     tag: ['gate']
     id: 9ca4f0ff-ba98-54d2-844f-f23f2805bfd2
-    order+: 8087
+    order+: 8088
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4483
 /ipv4_send_dhcpdecline_on_ip_conflict:
     id: 52bd26b4-d4b0-5f50-8490-c338f83bfcf3
-    order+: 8088
+    order+: 8089
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4484
 /custom_shared_range_preserves_restart:
     id: bc2cb7c8-bd70-5ed9-b12a-abf725f14148
-    order+: 8089
+    order+: 8090
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4485
 /ipv4_method_shared:
     tag: ['gate']
     id: 47d026e3-abc5-5651-b307-2bb1e51eeb77
-    order+: 8090
+    order+: 8091
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4486
 /ipv4_method_shared_configurable_dhcp_range:
     id: 7dcac410-c253-5c67-9243-7f349cdfb259
-    order+: 8091
+    order+: 8092
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4487
 /ipv4_method_shared_with_already_running_dnsmasq:
     id: 60dcd977-4513-58df-bea4-f9043eb41c79
-    order+: 8092
+    order+: 8093
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4488
 /ipv4_do_not_remove_second_ip_route:
     id: d22d1183-480e-581e-ba8f-b9e585b11c99
-    order+: 8093
+    order+: 8094
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4489
 /ipv4_never_default_restart_persistence:
     tag: ['gate']
     id: a27eaab0-1b26-5137-b81e-87123d97d73a
-    order+: 8094
+    order+: 8095
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4490
 /ipv4_honor_ip_order_1:
     id: 9408e75d-e736-5121-9652-00253c96520d
-    order+: 8095
+    order+: 8096
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4491
 /ipv4_honor_ip_order_2:
     id: a0f269d0-924b-5be8-bf9c-dcbf5128a55f
-    order+: 8096
+    order+: 8097
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4492
 /ipv4_rp_filter_set_loose_rhel:
     id: 733c1f10-2302-5093-9c65-5307ab5933f6
-    order+: 8097
+    order+: 8098
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4493
 /ipv4_rp_filter_do_not_touch:
     id: b119a8ff-d9c4-50d9-818d-bc7841cf4c60
-    order+: 8098
+    order+: 8099
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4494
 /ipv4_rp_filter_reset_rhel:
     id: e98a7bd3-2aaf-5849-993f-f340dbd6ec83
-    order+: 8099
+    order+: 8100
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4495
 /ipv4_dhcp_do_not_add_route_to_server:
     id: 3ed746d1-e56d-504f-b269-8fca89a09a1c
-    order+: 8100
+    order+: 8101
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4496
 /ipv4_keep_external_addresses:
     id: a37291de-42ea-59f6-8c38-b5a1d081bb6a
-    order+: 8101
+    order+: 8102
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4497
 /ipv4_route_onsite:
     id: 2c8a79e4-2500-575f-8e7d-eec7b30f2f7f
-    order+: 8102
+    order+: 8103
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4498
 /ipv4_multiple_ip4:
     id: dadc487a-1668-5f82-b170-bbd9a8cc5ed8
-    order+: 8103
+    order+: 8104
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4499
 /ipv4_dhcp-hostname_shared_persists:
     id: 23d25bd5-20ac-5e2f-bbb2-5c95bde15586
-    order+: 8104
+    order+: 8105
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4500
 /nm_dhcp_lease_renewal_link_down:
     id: 963bebff-a145-5e8a-8c21-e4be159f550e
-    order+: 8105
+    order+: 8106
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4501
 /dhcp_renewal_with_ipv6:
     id: ed0d4134-d03b-5b9d-bfd5-a25797fc6e50
-    order+: 8106
+    order+: 8107
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4502
 /ipv4_prefix_route_missing_after_ip_link_down_up:
     id: b374218f-4028-5136-97a0-bb17fbdca9f5
-    order+: 8107
+    order+: 8108
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4503
 /ipv4_manual_addr_before_dhcp:
     id: c2625703-ec68-590a-9a13-f6130a4ad3d3
-    order+: 8108
+    order+: 8109
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4504
 /ipv4_manual_addr_preferred_over_dhcp:
     id: e51e1e1c-8b7c-5f49-ae20-b8cf7e8ee6f1
-    order+: 8109
+    order+: 8110
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4505
 /ipv4_routing_rules_manipulation:
     id: 4e03e1ce-bf7f-5b53-8d3a-9a3b8b8726d4
-    order+: 8110
+    order+: 8111
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4506
 /ipv4_replace_local_rule:
     id: 5904d943-07f3-5b39-9c1e-bad3e9976a57
-    order+: 8111
+    order+: 8112
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4507
 /dhcp_multiple_router_options:
     id: 1602da61-370c-596b-b965-06745b0b52a5
-    order+: 8112
+    order+: 8113
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4508
 /dhcp_private_option_dhclient:
     id: 2428991b-fc3b-59c1-a1a9-0dc09b1d1910
-    order+: 8113
+    order+: 8114
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4509
 /dhcp_private_option_internal:
     id: 3ea73598-4cd5-5df5-a3c4-5ecba0b3852d
-    order+: 8114
+    order+: 8115
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4510
 /ipv4_send_arp_announcements:
     tag: ['gate']
     id: 284fde97-311d-5c28-b2aa-5b25639e1a9c
-    order+: 8115
+    order+: 8116
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4511
 /dhcp_reboot:
     id: 8755786c-5047-502f-82a4-6b9946f6c719
-    order+: 8116
+    order+: 8117
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4512
 /dhcp_reboot_nak:
     id: 442e8555-f2f9-533a-b834-29e192bf6ee1
-    order+: 8117
+    order+: 8118
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4513
 /dhcp_rebind:
     id: bc749eb0-3463-5ee8-bf00-cbf9ac8c2f45
-    order+: 8118
+    order+: 8119
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4514
 /dhcp_rebind_with_firewall:
     id: f80ba7bb-b3b8-5ca8-bec3-d5d28691558d
-    order+: 8119
+    order+: 8120
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4515
 /dhcp_rebind_with_firewall_var2:
     id: 43bb63b3-461d-5e85-bc05-5ce8547b90b2
-    order+: 8120
+    order+: 8121
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4516
 /dhcp_option_classless_routes:
     id: 55f605f1-c007-549e-98cf-bf4d566edb72
-    order+: 8121
+    order+: 8122
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4517
 /dhcp_option_ms_classless_routes:
     id: 300d4e19-0cd2-56ae-95a0-4d7274484ab2
-    order+: 8122
+    order+: 8123
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4518
 /dhcp_option_domain_search:
     id: 0be3a5ed-39ac-5d91-8b19-1810a12c0ea9
-    order+: 8123
+    order+: 8124
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4519
 /dhcp_option_filename:
     id: 856daca9-9ec1-5e53-b41e-c04031708155
-    order+: 8124
+    order+: 8125
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4520
 /ipv4_31_netprefix_ptp_link:
     id: c6ecc848-cec0-57ac-af85-3da128e04ea2
-    order+: 8125
+    order+: 8126
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4521
 /ipv4_dhcp_iaid_unset:
     id: 6a766ab4-06f4-5911-9d58-761bfefbe8e4
-    order+: 8126
+    order+: 8127
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4522
 /ipv4_dhcp_iaid_ifname:
     id: 822344be-c418-593b-9d60-00b3b695af95
-    order+: 8127
+    order+: 8128
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4523
 /ipv4_dhcp_iaid_mac:
     id: 26682f27-1c9f-5027-a628-91722350b033
-    order+: 8128
+    order+: 8129
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4524
 /ipv4_external_addresses_no_double_routes:
     id: b6811c2a-fa46-589a-9c7a-abdb9334cb07
-    order+: 8129
+    order+: 8130
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4525
 /ipv4_dhcp_vendor_class_keyfile:
     id: 5e2d11ac-cd08-509f-aaff-ee407d788fce
-    order+: 8130
+    order+: 8131
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4526
 /ipv4_spurious_leftover_route:
     id: e2ffba40-7b33-5127-95e5-f69731b6720b
-    order+: 8131
+    order+: 8132
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4527
 /ipv4_ignore_nonstatic_routes:
     id: 4f7909bd-404b-5048-b72a-55257d99967f
-    order+: 8132
+    order+: 8133
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4528
 /ipv4_route-table_reapply:
     id: 81bbee35-11ea-59d9-8e64-080c5f2a4157
-    order+: 8133
+    order+: 8134
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4529
 /ipv4_dhcp_reapply_keep_lease:
     id: 14023e25-7733-5a03-9f0a-8fc2b5eb0906
-    order+: 8134
+    order+: 8135
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4530
 /ipv4_manual_routes_reapply_keep_address:
     id: 2f208a0e-9511-505e-8cdc-ad34d231569c
-    order+: 8135
+    order+: 8136
 /ipv4_required_timeout_set:
     id: 88644508-3e55-56bd-a0e3-c6957ae2b973
-    order+: 8136
+    order+: 8137
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4531
 /ipv4_check_addr_order:
     id: 04dd5c8b-a0d6-5b06-9be4-7a48cc5e1141
-    order+: 8137
+    order+: 8138
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4532
 /ipv4_reapply_preserve_external_ip:
     id: 38117048-9c35-5796-be19-bcb1410bfcd7
-    order+: 8138
+    order+: 8139
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4533
 /dhcp_internal_ack_after_nak:
     id: 56e0cd49-21d1-5aed-8599-3413a09129ef
-    order+: 8139
+    order+: 8140
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4534
 /dhcp_internal_nak_in_renewing:
     id: 330fd62c-735a-56b4-aa6c-9dd66bea1d52
-    order+: 8140
+    order+: 8141
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4535
 /ipv4_mptcp_no_flags_no_defroute:
     id: a4d2df1b-c7bb-5152-9953-ef1884642d98
-    order+: 8141
+    order+: 8142
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4536
 /ipv4_mptcp_no_flags:
     id: e0f1743e-97ce-58b2-a5d8-162fc9b1a8e0
-    order+: 8142
+    order+: 8143
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4537
 /ipv4_mptcp_flags_disabled:
     id: 1e014d20-fc06-5abf-8265-ca1a1ce5128a
-    order+: 8143
+    order+: 8144
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4538
 /ipv4_mptcp_flags_enabled:
     id: c0bc63c5-d897-5471-8c1e-064ab89e4602
-    order+: 8144
+    order+: 8145
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4539
 /ipv4_mptcp_flags_0x2_0x4:
     id: 1f15993d-451b-50c2-869d-ed9cabc74cf5
-    order+: 8145
+    order+: 8146
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4540
 /ipv4_mptcp_flags_0x2_0x8:
     id: d861322d-3ae4-5b21-bcdd-3d4fdafe1a97
-    order+: 8146
+    order+: 8147
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4541
 /ipv4_mptcp_flags_0x10:
     id: dd1de6c1-45f0-583b-a82b-779a1a41f48e
-    order+: 8147
+    order+: 8148
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4542
 /ipv4_mptcp_flags_0x20:
     id: 54d9c93f-a3bc-5d4d-8809-29e51f0fc969
-    order+: 8148
+    order+: 8149
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4543
 /ipv4_mptcp_flags_0x40:
     id: bc75930b-2491-5c82-ac98-7dac6e3c196a
-    order+: 8149
+    order+: 8150
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4544
 /ipv4_mptcp_flags_0x80:
     id: e7ef54dc-0571-500e-99d0-c044c58487f2
-    order+: 8150
+    order+: 8151
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4545
 /ipv4_mptcp_flags_0x100:
     id: c657912a-440c-534b-90a2-4c1f36a0a7a5
-    order+: 8151
+    order+: 8152
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-5960
 /ipv4_mptcp_reapply_change_flag:
     id: f8b72145-6c7b-5042-9543-f1400eba22bc
-    order+: 8152
+    order+: 8153
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4546
 /ipv4_mptcp_remove_endpoints:
     id: 4fc3e966-1bcc-5ee9-a097-2e9c8f287bc4
-    order+: 8153
+    order+: 8154
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4547
 /ipv4_mptcp_endpoints_dad:
     id: 698f1d55-2186-576d-9af5-8f9b2f9f3534
-    order+: 8154
+    order+: 8155
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4548
 /ipv4_prefsrc_route:
     id: 74a80565-bfb9-5c50-adc1-dfcb9ae6ccfb
-    order+: 8155
+    order+: 8156
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4549
 /ipv4_no_route_without_addr:
     id: b04b8055-29ca-5dba-9012-bbfc551e395c
-    order+: 8156
+    order+: 8157
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4550
 /ipv4_keep_track_l3_despite_too_many_netlink:
     id: 179b9d1f-c24b-519b-b6c6-cd80532add59
-    order+: 8157
+    order+: 8158
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4551
 /ipv4_reapply_hostname_from_dhcp:
     id: 392606b2-dc77-5a02-92c0-1c1da13f2834
-    order+: 8158
+    order+: 8159
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4552
 /ipv4_allow_static_routes_without_address:
     id: d3878942-04fe-52ba-a9c0-4a9a3717660d
-    order+: 8159
+    order+: 8160
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4553
 /ipv4_dhcp_dscp:
     id: bb085445-70ba-596d-905b-01db3e083e1d
-    order+: 8160
+    order+: 8161
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4554
 /ipv4_renew_lease_after_dhcp_restart:
     id: c50b19bf-bbda-5664-95c5-aa4961a0950a
-    order+: 8161
+    order+: 8162
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4555
 /ipv4_dhcp_send_release:
     id: 0f2b3473-0b57-5a1e-83d4-17f9c32e9ea6
-    order+: 8162
+    order+: 8163
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4556
 /ipv4_dhcp_send_release_reactivate:
     id: 095ab99c-7abe-50dd-954f-1361ba572f21
-    order+: 8163
+    order+: 8164
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4557
 /ipv4_dhcp_send_release_disabled:
     id: decf0ab0-94f9-5e97-9e11-38c0fde9f4ec
-    order+: 8164
+    order+: 8165
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4558
 /ipv4_set_dhcp_send_hostname_global_config:
     id: 499344bc-f987-505c-b90c-88597a15b847
-    order+: 8165
+    order+: 8166
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4559
 /ipv4_dhcp_ipv6_only_preferred:
     id: c6335daa-c5c3-5b5b-9f51-6c6dff4c34db
-    order+: 8166
+    order+: 8167
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4560
 /ipv4_dhcp_ipv6_only_preferred_global:
     id: cae974d5-75b7-5e2b-825a-e5d8d1c7cb7e
-    order+: 8167
+    order+: 8168
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4561
 /ipv4_add_frr_routes_just_once:
     id: 4ccb601c-63b6-5b6b-bfe3-8251bc71c404
-    order+: 8168
+    order+: 8169
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4562
 /ipv4_add_dns_routes:
     id: bfd0c5b1-1f96-5f3d-9f40-f1d0be9936f1
-    order+: 8169
+    order+: 8170
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4563
 /ipv4_add_dns_routes_global:
     id: e9139818-8e14-5828-a57f-b3f7b3631128
-    order+: 8170
+    order+: 8171
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4564
 /ipv4_forwarding_with_sysctl_default_forwarding_disabled:
     id: b98e2ae9-ad1f-5440-a117-c526a0e871fe
-    order+: 8171
+    order+: 8172
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4565
 /ipv4_forwarding_with_sysctl_default_forwarding_enabled:
     id: e4d494d1-8e8f-547f-a6c7-cc3c1511d84b
-    order+: 8172
+    order+: 8173
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4566
 /ipv4_shared_connection_with_sysctl_default_forwarding_disabled:
     id: 7c8bd454-090d-56b4-9ac3-1e4f1acbbcf2
-    order+: 8173
+    order+: 8174
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4567
 /ipv4_multiple_shared_connections_with_sysctl_default_forwarding_disabled:
     id: 40dd8dfd-6a2f-5f7b-9236-8b7b3effcd9d
-    order+: 8174
+    order+: 8175
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-4568
 /ipv4_dhclient_mud_url_CVE_2026_10805:
     id: 4d344ad2-bf06-5910-a629-1a901cf24c30
-    order+: 8175
+    order+: 8176
 /ipv4_unreachable_gateway_warning:
     id: d5bec33e-d868-5b77-a8fb-411e541836b3
-    order+: 8176
+    order+: 8177
     link:
       - implements: https://polarion.example.org/polarion/#/project/RHELNST/workitem?id=RHELNST-9178
 /vlan_add_default_device:
