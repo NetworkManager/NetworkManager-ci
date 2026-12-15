@@ -24,6 +24,7 @@ discover:
         - /tests/ipv4_route_set_ecmp_route_with_weight_and_modify
         - /tests/ipv4_route_set_ecmp_routes_in_two_profiles
         - /tests/ipv4_route_set_ecmp_routes_dummy_and_reactivate_connection
+        - /tests/ipv4_route_restore_after_netlink_burst
         - /tests/ipv4_route_set_route_with_src_new_syntax
         - /tests/ipv4_route_set_route_with_src_new_syntax_restart_persistence
         - /tests/no_metric_route_connection_restart_persistence
