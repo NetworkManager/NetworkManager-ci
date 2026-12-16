@@ -412,6 +412,14 @@ class _NMUtil:
         """
         timeout = nmci.util.start_timeout(timeout)
 
+        # Remember the device with default route before NM is stopped, it needs to
+        # be reset too, otherwise NM only assumes it after start, without DHCP/DNS.
+        default_ifname = nmci.process.run_stdout(
+            "ip route show default | grep -o 'dev [^ ]*' | head -n1 | cut -d' ' -f2",
+            shell=True,
+            ignore_stderr=True,
+        ).strip()
+
         self.stop_NM_service(timeout=timeout)
 
         links = nmci.ip.link_show_all()
@@ -464,6 +472,12 @@ class _NMUtil:
             # for loopback
             "lo",
         ]
+
+        if default_ifname:
+            if default_ifname not in ifnames_to_down:
+                ifnames_to_down.append(default_ifname)
+            if default_ifname not in ifnames_to_flush:
+                ifnames_to_flush.append(default_ifname)
 
         for ifname in ifnames_to_delete:
             nmci.ip.link_delete(ifname=ifname, accept_nodev=True)
