@@ -271,6 +271,7 @@ def noted_value_does_not_contain(context, pattern, index="noted-value"):
 def note_the_output_as(context, command, index="noted-value", timeout=None):
     if not hasattr(context, "noted"):
         context.noted = {}
+    command = nmci.misc.str_replace_dict(command, context.noted)
     command = nmci.process.WithShell(command)
 
     if timeout is None:
