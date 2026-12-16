@@ -50,25 +50,23 @@ configure_networking () {
     if [ $dcb_inf_wol_sriov -eq 1 ]; then
         # We don't need it now for infiniband devices
         if [[ $1 != *inf_* ]]; then
-            driver="unknown"
-            nmcli |grep mlx5 |grep sriov
-            if [ $? -eq 0 ];
-                then driver="mlx5_core"
-            fi
-            nmcli |grep i40e |grep sriov
-            if [ $? -eq 0 ];
-                then driver="i40e"
-            fi
-            # We need to have standard device name
-            device_names=$(nmcli device |grep ethernet | grep -oP '^\S+' | while read -r name; do \
-                        ethtool -i "$name" 2>/dev/null | grep -q "$driver" && echo "$name"; \
-                        done)
-
-            if [ "$driver" == "i40e" ]; then
-                device=$(echo $device_names | awk '{print $1}')
-            fi
-            if [ "$driver" == "mlx5_core" ]; then
-                device=$(echo $device_names | awk '{print $1}')
+            # Take the first SR-IOV capable physical port (any driver) that supports
+            # at least 32 VFs (the most we use), has carrier up and does not carry the
+            # default route.
+            default_dev=$(ip route show default | grep -o 'dev [^ ]*' | head -n1 | cut -d' ' -f2)
+            device=""
+            for name in $(nmcli -t -f DEVICE,TYPE device | grep ':ethernet$' | cut -d: -f1); do
+                [ "$name" == "$default_dev" ] && continue
+                [ "$(cat "/sys/class/net/$name/carrier" 2>/dev/null)" == "1" ] || continue
+                vfs=$(cat "/sys/class/net/$name/device/sriov_totalvfs" 2>/dev/null)
+                if [ -n "$vfs" ] && [ "$vfs" -ge 32 ]; then
+                    device="$name"
+                    break
+                fi
+            done
+            if [ -z "$device" ]; then
+                echo "No SR-IOV capable device with at least 32 VFs found"
+                return 1
             fi
             standard_device="sriov_device"
             # Let's rename it to standard name
@@ -77,6 +75,15 @@ configure_networking () {
             ip link set $standard_device up
 
             nmcli con del $device
+
+            # Delete all other ethernet profiles (e.g. DHCP ones on unused ice/i40e/mlx5_core
+            # ports). They never get an address and keep NM in "connecting" state.
+            # Only the profile active on the default route device stays.
+            keep_uuid=$(nmcli -g GENERAL.CON-UUID device show "$default_dev" 2>/dev/null)
+            nmcli -g UUID,TYPE connection show | grep ':802-3-ethernet$' | cut -d: -f1 | while read -r uuid; do
+                [ "$uuid" == "$keep_uuid" ] && continue
+                nmcli connection delete uuid "$uuid"
+            done
         fi
         touch /tmp/nm_dcb_inf_wol_sriov_configured
     fi
