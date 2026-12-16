@@ -60,12 +60,14 @@
           autoconnect no
           ipv4.method manual
           ipv4.address 1.2.3.4/24
+          ipv6.method ignore
           """
     * Add "ethernet" connection named "sriov_port2" for device "eth1" with options
           """
           autoconnect no
           ipv4.method manual
           ipv4.address 1.2.3.5/24
+          ipv6.method ignore
           """
     When "eth0" is visible with command "nmcli device" in "5" seconds
     * Bring "up" connection "sriov_port"
@@ -85,11 +87,13 @@
           """
           ipv4.method manual
           ipv4.address 1.2.3.4/24
+          ipv6.method ignore
           """
     * Add "ethernet" connection named "sriov_port2" for device "eth1" with options
           """
           ipv4.method manual
           ipv4.address 1.2.3.5/24
+          ipv6.method ignore
           """
     When "eth0" is visible with command "nmcli device" in "5" seconds
     Then "activated" is visible with command "nmcli -g GENERAL.STATE con show sriov_port" in "5" seconds
@@ -121,6 +125,7 @@
        """
        ipv4.method manual
        ipv4.address 1.2.3.4/24
+       ipv6.method ignore
        802-3-ethernet.mtu 9000
        """
     Then "9000" is visible with command "ip a s eth0" in "2" seconds
