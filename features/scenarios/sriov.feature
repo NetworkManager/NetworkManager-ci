@@ -25,6 +25,12 @@
     Scenario: NM - sriov - enable sriov in config
     * Cleanup connection "sriov_device"
     When "Exactly" "0" lines with pattern "^eth" are visible with command "nmcli dev"
+    * Add "ethernet" connection named "sriov_device" for device "sriov_device" with options
+          """
+          autoconnect no
+          ipv4.method manual
+          ipv4.address 1.2.3.4/24
+          """
     * Execute "nmcli device connect sriov_device"
     When " connected" is visible with command "nmcli  device |grep sriov_device"
     * Prepare "98-sriov.conf" config for "sriov_device" device with "4" VFs
@@ -131,11 +137,13 @@
           """
           ipv4.method manual
           ipv4.address 1.2.3.4/24
+          ipv6.method ignore
           """
     * Add "ethernet" connection named "sriov_port2" for device "eth1" with options
           """
           ipv4.method manual
           ipv4.address 1.2.3.5/24
+          ipv6.method ignore
           """
     When "eth1" is visible with command "nmcli device" in "5" seconds
     * Bring "down" connection "sriov_port"
@@ -188,6 +196,8 @@
           """
           sriov.total-vfs 1
           autoconnect no
+          ipv4.method disabled
+          ipv6.method disabled
           """
     * Bring "up" connection "sriov_controller"
     * Add "ethernet" connection named "sriov" for device "eth0" with options
@@ -207,7 +217,7 @@
     @sriov_con_drv_add_maxVFs
     Scenario: nmcli - sriov - drv - add 32 VFs
     * Cleanup execute "sleep 15" with timeout "20" seconds and priority "100"
-    * Add "ethernet" connection named "sriov_controller" for device "sriov_device" with options "sriov.total-vfs 32 autoconnect no"
+    * Add "ethernet" connection named "sriov_controller" for device "sriov_device" with options "sriov.total-vfs 32 autoconnect no ipv4.method disabled ipv6.method disabled"
     * Bring "up" connection "sriov_controller"
     When "32" is visible with command "cat /sys/class/net/sriov_device/device/sriov_numvfs"
     And "disconnected" is visible with command "nmcli  device |grep eth31" in "120" seconds
@@ -217,6 +227,8 @@
           """
           match.interface-name eth*
           connection.multi-connect multiple
+          ipv4.method disabled
+          ipv6.method ignore
           """
     Then " connected" is visible with command "nmcli  device |grep eth31" in "45" seconds
     And " connected" is visible with command "nmcli  device |grep eth10" in "45" seconds
@@ -228,7 +240,7 @@
     @sriov_con_drv_set_VF_to_0
     Scenario: nmcli - sriov - set VF number to 0
     * Cleanup execute "sleep 8" with timeout "10" seconds and priority "100"
-    * Add "ethernet" connection named "sriov_controller" for device "sriov_device" with options "sriov.total-vfs 1 autoconnect no"
+    * Add "ethernet" connection named "sriov_controller" for device "sriov_device" with options "sriov.total-vfs 1 autoconnect no ipv4.method disabled ipv6.method disabled"
     * Modify connection "sriov_controller" changing options "sriov.total-vfs 0"
     * Bring "up" connection "sriov_controller"
     Then "1" is not visible with command "cat /sys/class/net/sriov_device/device/sriov_numvfs"
@@ -246,6 +258,8 @@
           sriov.vfs '0 mac=00:11:22:33:44:99 trust=true'
           sriov.total-vfs 1
           autoconnect no
+          ipv4.method disabled
+          ipv6.method disabled
           """
     * Bring "up" connection "sriov_controller"
     When "eth0" is visible with command "nmcli dev" in "60" seconds
@@ -274,6 +288,8 @@
           sriov.total-vfs 1
           802-3-ethernet.mtu 9000
           autoconnect no
+          ipv4.method disabled
+          ipv6.method disabled
           """
     * Bring "up" connection "sriov_controller"
     When "eth0" is visible with command "nmcli dev" in "60" seconds
@@ -301,6 +317,8 @@
           sriov.vfs '0 vlans=100.2.q'
           sriov.total-vfs 1
           autoconnect no
+          ipv4.method disabled
+          ipv6.method disabled
           """
     * Bring "up" connection "sriov_controller"
     When "eth0" is visible with command "nmcli dev" in "60" seconds
@@ -350,6 +368,8 @@
           """
           sriov.vfs '0 mac=00:11:22:33:44:99 trust=true'
           sriov.total-vfs 1
+          ipv4.method disabled
+          ipv6.method disabled
           """
     When "eth0" is visible with command "nmcli dev" in "60" seconds
     * Add "ethernet" connection named "sriov_port2" for device "eth0" with options
@@ -372,6 +392,8 @@
           """
           sriov.vfs '0 mac=00:11:22:33:44:99 trust=false'
           sriov.total-vfs 1
+          ipv4.method disabled
+          ipv6.method disabled
           """
     When "eth0" is visible with command "nmcli dev" in "60" seconds
     * Add "ethernet" connection named "sriov_port2" for device "eth0" with options
@@ -395,6 +417,8 @@
           """
           sriov.vfs '0 mac=00:11:22:33:44:55 spoof-check=false'
           sriov.total-vfs 1
+          ipv4.method disabled
+          ipv6.method disabled
           """
     When "eth0" is visible with command "nmcli dev" in "60" seconds
     * Add "ethernet" connection named "sriov_port2" for device "eth0" with options
@@ -415,6 +439,8 @@
           """
           sriov.vfs '0 mac=00:11:22:33:44:55 spoof-check=true'
           sriov.total-vfs 1
+          ipv4.method disabled
+          ipv6.method disabled
           """
     When "eth0" is visible with command "nmcli dev" in "60" seconds
     * Add "ethernet" connection named "sriov_port2" for device "eth0" with options
@@ -437,6 +463,8 @@
           sriov.vfs '0 vlans=100.2.q'
           sriov.total-vfs 1
           autoconnect no
+          ipv4.method disabled
+          ipv6.method disabled
           """
     * Bring "up" connection "sriov_controller"
     When "eth0" is visible with command "nmcli dev" in "60" seconds
@@ -463,6 +491,8 @@
           """
           sriov.vfs '0 mac=00:11:22:33:44:55 trust=true'
           sriov.total-vfs 1
+          ipv4.method disabled
+          ipv6.method disabled
           """
     When "sriov_device\:ethernet\:connected\:sriov" is visible with command "nmcli -t device" in "15" seconds
     When "eth0" is visible with command "nmcli dev" in "60" seconds
@@ -505,6 +535,8 @@
           """
           sriov.total-vfs 1
           sriov.autoprobe-drivers false
+          ipv4.method disabled
+          ipv6.method disabled
           """
     Then "1" is visible with command "cat /sys/class/net/sriov_device/device/sriov_numvfs"
     And "vf 0" is visible with command "ip link show dev sriov_device |grep 'vf 0'"
@@ -518,6 +550,8 @@
           """
           sriov.total-vfs 1
           sriov.autoprobe-drivers false
+          ipv4.method disabled
+          ipv6.method disabled
           """
     * Modify connection "sriov_controller" changing options "sriov.total-vfs 0"
     * Bring "up" connection "sriov_controller"
@@ -535,6 +569,8 @@
           sriov.vfs '0 mac=00:11:22:33:44:99'
           sriov.total-vfs 1
           sriov.autoprobe-drivers false
+          ipv4.method disabled
+          ipv6.method disabled
           """
     Then "1" is visible with command "cat /sys/class/net/sriov_device/device/sriov_numvfs"
     And "00:11:22:33:44:99" is visible with command "ip link show dev sriov_device |grep 'vf 0'"
@@ -553,6 +589,8 @@
           sriov.vfs '0 vlans=100.2.q'
           sriov.total-vfs 1
           sriov.autoprobe-drivers false
+          ipv4.method disabled
+          ipv6.method disabled
           """
     Then "vlan 100, qos 2" is visible with command "ip link show sriov_device |grep 'vf 0'"
 
@@ -567,6 +605,8 @@
           sriov.vfs '0 trust=false'
           sriov.total-vfs 1
           sriov.autoprobe-drivers false
+          ipv4.method disabled
+          ipv6.method disabled
           """
     Then "trust off" is visible with command "ip link show dev sriov_device |grep 'vf 0'"
 
@@ -581,6 +621,8 @@
           sriov.vfs '0 mac=00:11:22:33:44:55 spoof-check=false'
           sriov.total-vfs 1
           sriov.autoprobe-drivers false
+          ipv4.method disabled
+          ipv6.method disabled
           """
     Then "spoof checking off" is visible with command "ip link show dev sriov_device |grep 'vf 0'"
 
@@ -595,6 +637,8 @@
           sriov.vfs '0 mac=00:11:22:33:44:55 spoof-check=true'
           sriov.total-vfs 1
           sriov.autoprobe-drivers false
+          ipv4.method disabled
+          ipv6.method disabled
           """
     Then "spoof checking on" is visible with command "ip link show dev sriov_device |grep 'vf 0'"
 
@@ -786,6 +830,8 @@
         """
         sriov.total-vfs 5
         sriov.vfs "0 spoof-check=false trust=true vlans=72, 1 spoof-check=false trust=true vlans=73, 2, 3 spoof-check=false trust=true, 4"
+        ipv4.method disabled
+        ipv6.method disabled
         """
     * Commentary
         """

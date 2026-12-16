@@ -145,7 +145,7 @@ def prepare_sriov_config(context, conf, device, vfs):
     time.sleep(0.2)
     nmci.process.run("systemctl reload NetworkManager")
     cleanup_commands = [
-        (f"echo 0 > /sys/class/net/{device}/device/sriov_numvfs", "50", "10"),
+        (f"echo 0 > /sys/class/net/{device}/device/sriov_numvfs", "50", "60"),
         (f"rm -rf /etc/NetworkManager/conf.d/{conf}", "60", None),
         (
             f"echo 1 > /sys/class/net/{device}/device/sriov_drivers_autoprobe",
