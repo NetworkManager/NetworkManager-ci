@@ -148,8 +148,21 @@ def build_facts(
     lines = [
         f"- test: {finding.test}",
         f"- project: {p.project_name} - {KIND_TEXT[p.kind]}",
-        f"- failing in the last {p.streak} build(s) in a row, first failed build #{p.first_failed_build}, last #{p.last_build_id}, permanent flag = {p.permanent}",
     ]
+    if p.streak:
+        lines.append(
+            f"- failing in the last {p.streak} build(s) in a row, first failed build #{p.first_failed_build}, last #{p.last_build_id}, permanent flag = {p.permanent}"
+        )
+        if p.fails_in_window > p.streak:
+            ids = ", ".join(f"#{i}" for i in p.occurrences[p.streak :][:10])
+            lines.append(
+                f"- it also failed in {p.fails_in_window - p.streak} earlier build(s), not in a row: {ids}"
+            )
+    else:
+        ids = ", ".join(f"#{i}" for i in p.occurrences[:10])
+        lines.append(
+            f"- the test PASSES in the latest build, but failed in {p.fails_in_window} of the last {p.window_builds} builds (with passes in between): {ids}"
+        )
     if p.first_failed_at:
         lines.append(f"- first failed on {p.first_failed_at:%Y-%m-%d}")
     if p.stats:
@@ -165,9 +178,26 @@ def build_facts(
             lines.append(
                 "- the test passes most of the time, this failure is not a streak"
             )
-    others = sorted({r.project_name for r in finding.records if r is not p})
+    others = sorted(
+        (r for r in finding.records if r is not p), key=lambda r: r.project_name
+    )
     if others:
-        lines.append("- the same test also fails in: " + ", ".join(others))
+        parts = []
+        for r in others:
+            if r.streak:
+                text = f"{r.project_name} (streak {r.streak}"
+                if r.fails_in_window > r.streak:
+                    text += f", {r.fails_in_window} of last {r.window_builds} builds"
+                text += ")"
+            elif r.fails_in_window:
+                text = (
+                    f"{r.project_name} (passing now, failed "
+                    f"{r.fails_in_window} of last {r.window_builds} builds)"
+                )
+            else:
+                text = r.project_name
+            parts.append(text)
+        lines.append("- the same test in other projects: " + ", ".join(parts))
     if excerpt.nm_version:
         lines.append(f"- NetworkManager version in the run: {excerpt.nm_version}")
     if excerpt.hint != "unknown":

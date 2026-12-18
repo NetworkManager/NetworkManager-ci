@@ -90,6 +90,9 @@ class FailureRecord:
     stats: Optional[TestStats] = None
     first_failed_at: Optional[datetime] = None
     last_build_at: Optional[datetime] = None
+    fails_in_window: int = 0
+    window_builds: int = 0
+    occurrences: List[int] = field(default_factory=list)
 
     @property
     def never_passed(self) -> bool:
@@ -98,7 +101,11 @@ class FailureRecord:
 
     @property
     def intermittent(self) -> bool:
-        return bool(self.stats and self.stats.passes > 0 and self.streak == 1)
+        return bool(self.stats and self.stats.passes > 0 and self.streak <= 1)
+
+    @property
+    def currently_failing(self) -> bool:
+        return self.streak >= 1
 
 
 @dataclass
@@ -252,16 +259,26 @@ def summarize(
         reasons.append("failure named UNDEFINED")
     if reasons:
         status.suspect = ", ".join(reasons)
-    for test in last.failures:
-        if test == "UNDEFINED":
-            continue
-        streak = 0
-        for build in finished:
-            if test in build.failures:
-                streak += 1
-            else:
-                break
-        first = finished[streak - 1]
+    # every test that failed anywhere in the cached history, newest build first
+    window_fails: Dict[str, List[Build]] = {}
+    for build in finished:
+        for test in build.failures:
+            if test != "UNDEFINED":
+                window_fails.setdefault(test, []).append(build)
+    for test, failing in window_fails.items():
+        if test in last.failures:
+            streak = 0
+            for build in finished:
+                if test in build.failures:
+                    streak += 1
+                else:
+                    break
+            first = finished[streak - 1]
+        else:
+            # not failing in the latest build: a recurring intermittent failure
+            streak = 0
+            first = failing[-1]
+        latest_fail = failing[0]
         info = cache.failures.get(test, FailureInfo(test))
         urls = info.artifact_urls
         status.failures.append(
@@ -273,13 +290,17 @@ def summarize(
                 streak=streak,
                 permanent=info.permanent,
                 bugzilla=info.bugzilla,
-                last_build_id=last.id,
-                last_build_url=last.url,
+                last_build_id=latest_fail.id,
+                last_build_url=latest_fail.url,
                 first_failed_build=first.id,
-                report_url=urls.get(last.id) or (urls[max(urls)] if urls else None),
+                report_url=urls.get(latest_fail.id)
+                or (urls[max(urls)] if urls else None),
                 stats=(tests or {}).get(test),
                 first_failed_at=first.timestamp,
-                last_build_at=last.timestamp,
+                last_build_at=latest_fail.timestamp,
+                fails_in_window=len(failing),
+                window_builds=len(finished),
+                occurrences=[b.id for b in failing],
             )
         )
     return status

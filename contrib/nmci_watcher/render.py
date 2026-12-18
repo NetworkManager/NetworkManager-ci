@@ -18,12 +18,23 @@ FLAG_TEXT = {
     "persistent": "persistent",
     "never_passed": "never passed (only just started to run)",
     "intermittent": "intermittent",
+    "recurring": "recurring in the cached history",
     "multi_project": "several projects",
 }
 
 
 def _flags(finding: Finding) -> str:
     return ", ".join(FLAG_TEXT[f] for f in FLAG_TEXT if f in finding.flags)
+
+
+def _projects(finding: Finding) -> str:
+    parts = []
+    for r in finding.records:
+        text = f"{r.project_name} (streak {r.streak}"
+        if r.fails_in_window >= 2:
+            text += f", failed {r.fails_in_window} of last {r.window_builds}"
+        parts.append(text + ")")
+    return ", ".join(parts)
 
 
 def _entry(
@@ -33,17 +44,21 @@ def _entry(
     context: Optional[List[str]] = None,
 ) -> List[str]:
     p = finding.primary
-    projects = ", ".join(
-        f"{r.project_name} (streak {r.streak})" for r in finding.records
-    )
-    lines = [f"#### `{finding.test}`", "", f"- projects: {projects}"]
+    lines = [f"#### `{finding.test}`", "", f"- projects: {_projects(finding)}"]
     flags = _flags(finding)
     if flags:
         lines.append(f"- flags: {flags}")
     build = f"[build #{p.last_build_id}]({p.last_build_url})"
     report = f", [report]({p.report_url})" if p.report_url else ""
     lines.append(f"- latest: {build}{report}")
-    if p.first_failed_at:
+    if p.fails_in_window >= 2:
+        ids = ", ".join(f"#{i}" for i in p.occurrences[:10])
+        more = len(p.occurrences) - 10
+        lines.append(
+            f"- failed in {p.fails_in_window} of the last {p.window_builds} builds"
+            f" (newest first): {ids}" + (f", {more} more" if more > 0 else "")
+        )
+    if p.streak and p.first_failed_at:
         lines.append(
             f"- first failed: build #{p.first_failed_build} on {p.first_failed_at:%Y-%m-%d}"
         )
@@ -82,15 +97,24 @@ def render(
     now = now or datetime.datetime.now()
     out = [f"# NMCI watcher report {now:%Y-%m-%d %H:%M}", ""]
     findings = detection.findings
+    current = [f for f in findings if f.currently_failing]
+    recurring = [f for f in findings if not f.currently_failing]
     note = (
         "Machine generated, a model classified the failures: check the evidence "
         "before acting."
         if results
         else "Machine generated, the failures were not classified by a model."
     )
-    out.append(
-        f"{len(findings)} failing test(s) in RHEL and CentOS Stream projects. {note}"
-    )
+    if recurring:
+        out.append(
+            f"{len(current)} failing test(s) and {len(recurring)} recurring "
+            f"(passing now, failing repeatedly in the cached history) test(s) "
+            "in RHEL and CentOS Stream projects. " + note
+        )
+    else:
+        out.append(
+            f"{len(findings)} failing test(s) in RHEL and CentOS Stream projects. {note}"
+        )
     out.append("")
     if findings:
         out += ["| test | projects | streak | category |", "|---|---|---|---|"]
@@ -98,14 +122,25 @@ def render(
             res = results.get(f.test)
             cat = f"{res['category']} ({res['confidence']})" if res else "-"
             names = ", ".join(r.project_name for r in f.records)
-            out.append(f"| `{f.test}` | {names} | {f.max_streak} | {cat} |")
+            if f.currently_failing:
+                streak = str(f.max_streak)
+            else:
+                r = f.primary
+                streak = f"0 ({r.fails_in_window}/{r.window_builds})"
+            out.append(f"| `{f.test}` | {names} | {streak} | {cat} |")
         out.append("")
     for kind, title in SECTIONS:
-        group = [f for f in findings if f.primary.kind == kind]
+        group = [f for f in current if f.primary.kind == kind]
         if not group:
             continue
         out += [f"## {title}", ""]
         for f in group:
+            out += _entry(
+                f, results.get(f.test), errors.get(f.test), contexts.get(f.test)
+            )
+    if recurring:
+        out += ["## Recurring (passing in the latest build)", ""]
+        for f in recurring:
             out += _entry(
                 f, results.get(f.test), errors.get(f.test), contexts.get(f.test)
             )

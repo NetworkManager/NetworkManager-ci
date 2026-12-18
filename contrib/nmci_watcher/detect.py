@@ -29,6 +29,10 @@ class Finding:
             self.records, key=lambda r: (KIND_RANK[r.kind], -r.streak, r.project)
         )[0]
 
+    @property
+    def currently_failing(self) -> bool:
+        return any(r.currently_failing for r in self.records)
+
 
 @dataclass
 class Detection:
@@ -51,6 +55,11 @@ def detect(statuses: List[ProjectStatus], seen: Dict[str, dict]) -> Detection:
     findings = []
     for test, records in by_test.items():
         finding = Finding(test, records)
+        if any(r.fails_in_window >= 2 for r in records):
+            finding.flags.add("recurring")
+        if not finding.currently_failing and "recurring" not in finding.flags:
+            # a single failure in the window, passing now: not worth a report
+            continue
         if any(record_key(r) not in seen for r in records):
             finding.flags.add("new")
         if any(r.streak >= 2 or r.permanent for r in records):

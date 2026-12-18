@@ -21,6 +21,11 @@ cache JSON -> collect -> detect -> fetch+trim report -> triage (model) -> markdo
    flag, `never_passed` (0 passes and some skips in the history of the test, i.e.
    it has only just started to run), `intermittent`, the same test failing in
    several projects, builds with pass=0 or `UNDEFINED` (infra suspects).
+   The window is the whole cached build history, not only the latest build:
+   a test that fails repeatedly with passes in between is reported as
+   `recurring` (with the list of failing builds) even when it passes now, so
+   the report shows where a failure occurs, not just whether it occurs today.
+   A single old failure that passes now is not reported.
    Order: downstream, upstream on RHEL, CentOS; then the longest streak.
 3. **fetch and trim**: downloads the FAIL report (no login needed) and keeps the
    error message, the traceback (without the list of steps that follows it), the
@@ -37,11 +42,12 @@ cache JSON -> collect -> detect -> fetch+trim report -> triage (model) -> markdo
    or `mapper`) are listed, so the report points at work that is already going on.
    The date of the first failing build is added. Jira needs credentials (see
    below), GitLab is public. Without Jira credentials only the Jira part is skipped.
-5. **triage**: one request per failing test to an EnMaaS model. The prompt is
-   `prompts/triage.md`, the input are facts computed by code plus the trimmed
-   log, plus tags and the Commentary of the scenario from `features/`.
-   Categories: `nm_regression`, `backport_or_gate`, `test_bug`, `environment`,
-   `infra`, `flaky`, `unknown`.
+5. **triage**: one request per failing or recurring test to an EnMaaS model.
+   The prompt is `prompts/triage.md`, the input are facts computed by code
+   (including the list of builds the test failed in, with passes in between)
+   plus the trimmed log, tags and the Commentary of the scenario from
+   `features/`. Categories: `nm_regression`, `backport_or_gate`, `test_bug`,
+   `environment`, `infra`, `flaky`, `unknown`.
 6. **checks on the answer**: every quoted evidence line must exist in the facts
    or the log, otherwise the confidence is set to low and the report says so.
    Advice that sounds like weakening the test (xfail, longer timeout, skip) is

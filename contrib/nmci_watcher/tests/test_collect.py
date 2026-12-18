@@ -60,6 +60,46 @@ def test_references_do_not_break_streaks():
     assert rec.first_failed_build == 292
     assert rec.report_url == "https://r/295.html"
     assert rec.never_passed and not rec.intermittent
+    assert rec.fails_in_window == 4
+    assert rec.window_builds == 6
+    assert rec.occurrences == [295, 294, 293, 292]
+    assert rec.currently_failing
+
+
+def test_recurring_failure_not_in_the_last_build():
+    """t_flaky fails in 295, 293 and 290 but passes in the latest build 296."""
+    f1 = failure("t_flaky", [{"py/id": 1}], urls={"json://295": "https://r/295.html"})
+    f2 = failure("t_flaky", [{"py/id": 2}], urls={"json://293": "https://r/293.html"})
+    f3 = failure("t_flaky", [{"py/id": 3}], urls={"json://290": "https://r/290.html"})
+    builds = [
+        build(296, "SUCCESS"),
+        build(295, "UNSTABLE", failures={"t_flaky": f1}),
+        build(294, "SUCCESS"),
+        build(293, "UNSTABLE", failures={"t_flaky": f2}),
+        build(291, "SUCCESS"),
+        build(290, "UNSTABLE", failures={"t_flaky": f3}),
+    ]
+    project = collect.parse_projects(CONF_JS)[0]
+    tests = collect.parse_tests(
+        json.dumps(
+            {
+                "py/tuple": [
+                    {"t_flaky": {"num": 7, "num_pass": 4, "num_fail": 3, "num_skip": 0}}
+                ]
+            }
+        )
+    )
+    status = collect.summarize(project, collect.parse_cache(cache_doc(builds)), tests)
+    (rec,) = status.failures
+    assert rec.streak == 0
+    assert not rec.currently_failing
+    assert rec.intermittent
+    assert rec.fails_in_window == 3
+    assert rec.window_builds == 6
+    assert rec.occurrences == [295, 293, 290]
+    assert rec.last_build_id == 295
+    assert rec.report_url == "https://r/295.html"
+    assert rec.first_failed_build == 290
 
 
 def test_running_build_is_ignored_and_pass_zero_is_suspect():

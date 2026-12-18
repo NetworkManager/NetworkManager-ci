@@ -49,6 +49,9 @@ def episodes(source: collect.Source) -> List[dict]:
             if not status.last or status.last.id != build.id:
                 continue
             for rec in status.failures:
+                if not rec.streak:
+                    # a recurring failure of an older build, not of this one
+                    continue
                 if not rec.report_url:
                     continue
                 later = [b for b in finished if b.id > build.id]
