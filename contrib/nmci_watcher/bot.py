@@ -127,7 +127,8 @@ def parse_command(text: str) -> Optional[dict]:
         return {"cmd": "suppress", "test": m.group(1)}
     m = RE_REPRO.match(text)
     if m:
-        return {"cmd": "repro", "test": m.group(1)}
+        test = None if m.group(1).lower() == "this" else m.group(1)
+        return {"cmd": "repro", "test": test}
     m = RE_UNSUPPRESS.match(text)
     if m:
         return {"cmd": "unsuppress", "test": m.group(1)}
@@ -338,6 +339,9 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
     elif cmd["cmd"] == "repro":
         import repro
 
+        if not cmd.get("test"):
+            reply("Which test should I reproduce? Write e.g. `repro <test>`.")
+            return
         reply(
             f"Reproducing `{cmd['test']}` on a disposable Testing Farm machine "
             "(no Kerberos). This takes 20-60 minutes…"
