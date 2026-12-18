@@ -50,9 +50,10 @@ RE_ANALYZE = re.compile(
 
 
 def read_secret(env: str, path: str) -> Optional[str]:
-    value = os.environ.get(env)
-    if value:
-        return value.strip()
+    if env:
+        value = os.environ.get(env)
+        if value:
+            return value.strip()
     try:
         with open(os.path.expanduser(path), encoding="utf-8") as f:
             return f.read().strip() or None
