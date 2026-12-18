@@ -13,6 +13,7 @@ def test_parse_commands():
         "test": "ipv6_multiple_default_routes_nexthop",
         "mr": False,
         "instruction": None,
+        "again": False,
     }
     assert bot.parse_command(
         "analyze and do MR for both_side_NM_libreswan_cs_host4"
@@ -21,6 +22,7 @@ def test_parse_commands():
         "test": "both_side_NM_libreswan_cs_host4",
         "mr": True,
         "instruction": None,
+        "again": False,
     }
     assert bot.parse_command(
         "analyze and create a merge request for `pptp_passwd_file`"
@@ -29,13 +31,16 @@ def test_parse_commands():
         "test": "pptp_passwd_file",
         "mr": True,
         "instruction": None,
+        "again": False,
     }
     assert bot.parse_command("analyze t_x focus on the DHCP part") == {
         "cmd": "analyze",
         "test": "t_x",
         "mr": False,
         "instruction": "focus on the DHCP part",
+        "again": False,
     }
+    assert bot.parse_command("analyze this again")["again"] is True
     assert bot.parse_command("make MR this") == {"cmd": "mr", "test": None}
     assert bot.parse_command("make MR for t_x") == {"cmd": "mr", "test": "t_x"}
     assert bot.parse_command("open a merge request for t_x") == {
@@ -48,21 +53,26 @@ def test_parse_commands():
         "cmd": "repro",
         "test": "t_x",
         "mr": False,
+        "again": False,
     }
     assert bot.parse_command("reproduce ipv6_x") == {
         "cmd": "repro",
         "test": "ipv6_x",
         "mr": False,
+        "again": False,
     }
     assert bot.parse_command("repro this") == {
         "cmd": "repro",
         "test": None,
         "mr": False,
+        "again": False,
     }
+    assert bot.parse_command("repro this again")["again"] is True
     assert bot.parse_command("repro and do MR for t_x") == {
         "cmd": "repro",
         "test": "t_x",
         "mr": True,
+        "again": False,
     }
     assert bot.parse_command("`t_x` is solved") == {"cmd": "suppress", "test": "t_x"}
     assert bot.parse_command("t_x is solved") == {"cmd": "suppress", "test": "t_x"}

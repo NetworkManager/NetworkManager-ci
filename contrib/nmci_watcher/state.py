@@ -21,6 +21,7 @@ class State:
         self.suppressed: Dict[str, dict] = {}
         self.reserved: Dict[str, dict] = {}
         self.analyses: Dict[str, dict] = {}
+        self.repros: Dict[str, dict] = {}
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
@@ -31,6 +32,7 @@ class State:
             self.suppressed = data.get("suppressed", {})
             self.reserved = data.get("reserved", {})
             self.analyses = data.get("analyses", {})
+            self.repros = data.get("repros", {})
 
     def mark_seen(self, keys: Iterable[str], now: Optional[float] = None) -> None:
         now = time.time() if now is None else now
@@ -90,6 +92,13 @@ class State:
     def get_analysis(self, test: str) -> Optional[dict]:
         return self.analyses.get(test)
 
+    def keep_repro(self, test: str, info: dict) -> None:
+        """Remember the last repro result (to avoid repeating it the same day)."""
+        self.repros[test] = dict(info, ts=time.time())
+
+    def get_repro(self, test: str) -> Optional[dict]:
+        return self.repros.get(test)
+
     def clear_analysis(self, test: str) -> None:
         self.analyses.pop(test, None)
 
@@ -128,6 +137,7 @@ class State:
                     "suppressed": self.suppressed,
                     "reserved": self.reserved,
                     "analyses": self.analyses,
+                    "repros": self.repros,
                 },
                 f,
                 indent=1,

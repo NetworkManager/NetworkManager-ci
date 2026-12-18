@@ -456,7 +456,12 @@ def make_mr_from_last_analysis(test: str, args) -> str:
             f"no stored analysis with a proposed fix for `{test}` — run "
             f"`analyze {test}` first"
         )
+    if result.get("mr_url"):
+        raise AnalysisError(
+            f"a merge request for `{test}` already exists: {result['mr_url']}"
+        )
     url = create_merge_request(test, result, args)
-    st.clear_analysis(test)
+    result["mr_url"] = url
+    st.keep_analysis(test, result)
     st.save()
     return url

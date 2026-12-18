@@ -47,6 +47,7 @@ RE_ANALYZE = re.compile(
     r"^analyze\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?\s*(.*)",
     re.I,
 )
+RE_AGAIN = re.compile(r"\b(again|re-?run|fresh|znovu|je[sš]t[ěe] jednou)\b", re.I)
 RE_MR = re.compile(
     r"^(?:make|open|create|do)\s+(?:an?\s+)?(?:draft\s+)?(?:MR|merge\s+request)"
     r"(?:\s+for)?\s+[`]?([\w.]+)[`]?",
@@ -132,13 +133,16 @@ def parse_command(text: str) -> Optional[dict]:
         return {"cmd": "list"}
     m = RE_ANALYZE.match(text)
     if m:
+        trailing = m.group(2) or ""
+        test = None if m.group(1).lower() == "this" else m.group(1)
         return {
             "cmd": "analyze",
-            "test": m.group(1),
+            "test": test,
             "mr": bool(
                 re.search(r"\b(do|make|create|open)\b.*\b(MR|merge)", text, re.I)
             ),
-            "instruction": m.group(2).strip() or None,
+            "instruction": trailing.strip() or None,
+            "again": bool(RE_AGAIN.search(trailing)),
         }
     m = RE_SUPPRESS.match(text)
     if m:
@@ -152,6 +156,7 @@ def parse_command(text: str) -> Optional[dict]:
             "mr": bool(
                 re.search(r"\b(do|make|create|open)\b.*\b(MR|merge)", text, re.I)
             ),
+            "again": bool(RE_AGAIN.search(text)),
         }
     m = RE_MR.match(text)
     if m:
@@ -284,6 +289,18 @@ def route_message(text: str, args) -> Optional[dict]:
     except ValueError:
         return None
     return obj if isinstance(obj, dict) else None
+
+
+def _age_hours(ts: float) -> float:
+    import time
+
+    return (time.time() - ts) / 3600
+
+
+def _st(args):
+    import state as state_mod
+
+    return state_mod.State(os.path.join(args.state_dir, "state.json"))
 
 
 def _offer_mr(test: str, result: dict, args, reply) -> None:
@@ -420,6 +437,22 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
                 reply(analysis.format_result(result))
                 _offer_mr(cmd["test"], result, args, reply)
                 return
+        st = _st(args)
+        previous = st.get_analysis(cmd["test"])
+        if (
+            previous
+            and not cmd.get("again")
+            and _age_hours(previous.get("ts", 0)) < 24
+            and previous.get("proposed_fix") is not None
+        ):
+            age = _age_hours(previous["ts"])
+            reply(
+                f"Analyzed {age:.0f} h ago — "
+                + analysis.format_result(previous)
+                + "\nSay `analyze this again` to re-run the analysis."
+            )
+            _offer_mr(cmd["test"], previous, args, reply)
+            return
         reply(f"Analyzing `{cmd['test']}`, this takes a few minutes…")
         try:
             result = analysis.analyze_test(
@@ -465,6 +498,25 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
         if not cmd.get("test"):
             reply("Which test should I reproduce? Write e.g. `repro <test>`.")
             return
+        st = _st(args)
+        previous = st.get_repro(cmd["test"])
+        if (
+            previous
+            and not cmd.get("again")
+            and not st.get_reserved(cmd["test"])
+            and _age_hours(previous.get("ts", 0)) < 24
+        ):
+            verdict = (
+                f"REPRODUCED after {previous.get('attempts')} passing attempt(s)"
+                if previous.get("reproduced")
+                else f"did NOT reproduce in {previous.get('attempts')} attempts"
+            )
+            reply(
+                f"Repro'd { _age_hours(previous['ts']):.0f} h ago: {verdict} on "
+                f"`{previous.get('host')}` ({previous.get('compose', '')}), the "
+                "machine is gone. Say `repro this again` for a fresh one."
+            )
+            return
         reply(
             f"Reproducing `{cmd['test']}` on a disposable Testing Farm machine "
             "(no Kerberos). This takes 20-60 minutes…"
@@ -480,6 +532,17 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
             log.exception("repro failed")
             reply(f"Repro of `{cmd['test']}` failed: `{type(exc).__name__}: {exc}`")
             return
+        st = _st(args)
+        st.keep_repro(
+            cmd["test"],
+            {
+                "attempts": result["attempts"],
+                "reproduced": result["reproduced"],
+                "host": result["host"],
+                "compose": result["compose"],
+            },
+        )
+        st.save()
         reply(_repro_summary(result))
     elif cmd["cmd"] == "answer":
         reply(cmd.get("reply") or "I did not understand that.")

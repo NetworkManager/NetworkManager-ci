@@ -79,8 +79,9 @@ def test_make_mr_from_last_analysis(tmp_path, monkeypatch):
         analysis_mod, "create_merge_request", lambda test, result, args: "http://mr/1"
     )
     assert analysis_mod.make_mr_from_last_analysis("t_x", args) == "http://mr/1"
-    # the stored analysis is consumed
-    assert state.State(str(tmp_path / "state.json")).get_analysis("t_x") is None
+    # the stored analysis is kept (with the mr url) for the same-day reuse
+    stored = state.State(str(tmp_path / "state.json")).get_analysis("t_x")
+    assert stored["mr_url"] == "http://mr/1"
     try:
         analysis_mod.make_mr_from_last_analysis("t_x", args)
         assert False, "should raise"
