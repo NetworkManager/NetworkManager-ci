@@ -63,6 +63,10 @@ RE_NO = re.compile(
     r"^(?:no|n|nope|nah|release|free it|done|not now|ne|nech|uvol[ňn]|hotovo)[\s.!]*$",
     re.I,
 )
+RE_PROGRESS = re.compile(
+    r"^(?:any|jak[ýy]|some|what(?:'s| is) the)?\s*(?:progress|status|stav|jak to jde|what.?s it doing)[\s?!.]*$",
+    re.I,
+)
 RE_STOP = re.compile(r"^stop[\s.!]*$", re.I)
 RE_RELEASE = re.compile(r"^release\s+[`]?([\w.]+)[`]?", re.I)
 RE_REPRO = re.compile(
@@ -138,6 +142,8 @@ def parse_command(text: str) -> Optional[dict]:
         return {"cmd": "list"}
     if RE_STOP.match(text.strip()):
         return {"cmd": "stop"}
+    if RE_PROGRESS.match(text.strip()):
+        return {"cmd": "progress"}
     m = RE_ANALYZE.match(text)
     if m:
         trailing = m.group(2) or ""
@@ -194,6 +200,12 @@ def find_test(name: str, findings: List[detect.Finding]) -> Optional[detect.Find
 
 def status_text(source: str, state_dir: str, verify_tls: bool = False) -> str:
     """One compact line per finding, from the cache without any model call."""
+    prefix = ""
+    if _busy():
+        age = int(time.time() - (CURRENT["started"] or time.time())) // 60
+        prefix = (
+            f":hourglass: {CURRENT['desc']} is running (started {age} min ago).\n\n"
+        )
     statuses = collect.collect(collect.Source(source, verify_tls))
     st = state_mod.State(os.path.join(state_dir, "state.json"))
     detection = detect.detect(statuses, st.seen, st.suppressed)
@@ -266,7 +278,9 @@ def findings_summary_for_router(args) -> Optional[str]:
             "Suppressed (hidden by the owner): "
             + ", ".join(detection.suppressed_hidden)
         )
-    return "\n".join(lines) or "(nothing failing and nothing recurring right now)"
+    return prefix + (
+        "\n".join(lines) or "(nothing failing and nothing recurring right now)"
+    )
 
 
 def route_message(text: str, args) -> Optional[dict]:
@@ -364,6 +378,8 @@ def action_to_command(action: dict) -> Optional[dict]:
     kind = action.get("action")
     if kind == "stop":
         return {"cmd": "stop"}
+    if kind == "progress":
+        return {"cmd": "progress"}
     if kind == "mr":
         return {"cmd": "mr", "test": action.get("test", "")}
     if kind == "release":
@@ -396,6 +412,12 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
     state_path = os.path.join(args.state_dir, "state.json")
     if cmd["cmd"] == "help":
         reply(HELP_TEXT)
+    elif cmd["cmd"] == "progress":
+        if _busy():
+            age = int(time.time() - (CURRENT["started"] or time.time())) // 60
+            reply(f":hourglass: {CURRENT['desc']} is running (started {age} min ago).")
+        else:
+            reply("Nothing is running right now.")
     elif cmd["cmd"] == "stop":
         _stop_everything(args, reply)
     elif cmd["cmd"] == "list":
@@ -613,31 +635,34 @@ def run_bot(args) -> None:
             log.warning("history failed: %s", exc)
             time.sleep(POLL_SECONDS)
             continue
-        for msg in sorted(messages, key=lambda m: m["ts"]):
-            state["last_ts"] = msg["ts"]
-            if msg.get("user") == bot_id or msg.get("bot_id"):
-                continue
-            cmd = parse_command(msg.get("text", ""))
-            if not cmd:
-                # not a known command: let the model route the free-form message
-                action = route_message(msg.get("text", ""), args)
-                cmd = action_to_command(action) if action else None
-                if cmd is None:
-                    log.info("no action for message: %s", msg.get("text"))
+        try:
+            for msg in sorted(messages, key=lambda m: m["ts"]):
+                state["last_ts"] = msg["ts"]
+                if msg.get("user") == bot_id or msg.get("bot_id"):
                     continue
-                log.info("router action: %s", cmd)
-            log.info("command from %s: %s", msg.get("user"), msg.get("text"))
+                cmd = parse_command(msg.get("text", ""))
+                if not cmd:
+                    # not a known command: let the model route the free-form message
+                    action = route_message(msg.get("text", ""), args)
+                    cmd = action_to_command(action) if action else None
+                    if cmd is None:
+                        log.info("no action for message: %s", msg.get("text"))
+                        continue
+                    log.info("router action: %s", cmd)
+                log.info("command from %s: %s", msg.get("user"), msg.get("text"))
 
-            def reply(text: str, ts=msg["ts"]) -> None:
-                notify.send(webhook, text, thread_ts=ts)
+                def reply(text: str, ts=msg["ts"]) -> None:
+                    notify.send(webhook, text, thread_ts=ts)
 
-            if cmd.get("test"):
-                threads[msg["ts"]] = {"test": cmd["test"], "last": msg["ts"]}
-            dispatch(cmd, args, webhook, reply)
+                if cmd.get("test"):
+                    threads[msg["ts"]] = {"test": cmd["test"], "last": msg["ts"]}
+                dispatch(cmd, args, webhook, reply)
+        except Exception:  # noqa: BLE001 - a bad command must never kill the bot
+            log.exception("command handling failed")
         try:
             poll_threads(slack, threads, bot_id, args, webhook)
-        except notify.NotifyError as exc:
-            log.warning("thread poll failed: %s", exc)
+        except Exception:  # noqa: BLE001 - a bad thread reply must never kill the bot
+            log.exception("thread polling failed")
         save_bot_state(ts_path, state)
         time.sleep(POLL_SECONDS)
 

@@ -5,6 +5,8 @@ Description=NMCI watcher Slack bot (command interface)
 Environment=SSH_AUTH_SOCK=%t/ssh-agent.socket
 ExecStartPre=-/usr/bin/bash -c "SSH_AUTH_SOCK=%t/ssh-agent.socket /usr/bin/ssh-add %h/.ssh/id_rsa"
 ExecStart=%h/nmci-watch/venv/bin/python %h/nmci-watch/repo/contrib/nmci_watcher/bot.py --repo %h/nmci-watch/features-repo
+StandardOutput=append:%h/nmci-watch/bot.log
+StandardError=append:%h/nmci-watch/bot.log
 Restart=always
 RestartSec=30
 
