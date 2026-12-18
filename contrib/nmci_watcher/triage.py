@@ -17,8 +17,7 @@ from report_fetch import Excerpt
 
 BASE_URL = "https://api.enmaas.devshift.net/v1"
 MODELS = [
-    "rits/thinkingmachines/Inkling-2-Small",
-    "rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4",
+    "rits/zai-org/glm-5-3",
 ]
 CATEGORIES = (
     "nm_regression",
@@ -32,7 +31,6 @@ CATEGORIES = (
 CONFIDENCE = ("low", "medium", "high")
 RETRY_STATUS = (429, 500, 502, 503, 504)
 RETRY_DELAYS = (5, 20, 60)
-MAX_TOKENS = 3000
 RISKY = re.compile(
     r"\b(xfail|(increase|raise|extend)\s+(the\s+)?timeouts?|relax|weaken|"
     r"skip\s+the\s+test|disable\s+the\s+test)\b",
@@ -67,10 +65,12 @@ class Client:
         self.last_tokens = None
 
     def chat(self, model: str, system: str, user: str) -> str:
+        # no max_tokens limit: GLM 5.3 spends a lot of tokens on reasoning
+        # before the answer and EnMaaS runs it in-house, so the limit was the
+        # only reason answers came back empty (finish_reason=length).
         payload = {
             "model": model,
             "temperature": 0,
-            "max_tokens": MAX_TOKENS,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},

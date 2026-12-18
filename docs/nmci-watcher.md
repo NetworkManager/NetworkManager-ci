@@ -68,12 +68,16 @@ State is kept in `~/nmci-watch/state.json` (failures seen before, triage cache).
 Endpoint `https://api.enmaas.devshift.net/v1` (OpenAI compatible).
 
 - Only free ($0) models are used, so the monthly budget is not touched.
-  Primary `rits/thinkingmachines/Inkling-2-Small`, fallback
-  `rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4`.
-- DeepSeek and GLM are not allowed (Chinese origin, forbidden by US government
-  rules for our use). Claude and other paid models are not used.
-- Both models spend tokens on reasoning before the answer, so `max_tokens` is
-  3000. An empty `content` is treated as a failed attempt.
+  Primary `rits/zai-org/glm-5-3`. Previously Inkling-2-Small (primary) and
+  Muse Spark (fallback) were used; GLM 5.3 replaced them after the owner
+  confirmed it is fine for this use (served in-house by EnMaaS, data does not
+  leave the company). Earlier notes excluded GLM and DeepSeek over origin
+  concerns; that decision was reversed by the owner. A fallback model can
+  still be added with `--model`.
+- No `max_tokens` limit is sent. The reasoning models burn the whole budget
+  on reasoning and return an empty `content` (`finish_reason=length`), which
+  is what broke the first evaluation run. An empty `content` is still treated
+  as a failed attempt.
 - Rate limits (`429 qos_rate_limited`) are retried with back-off (5, 20, 60 s).
 - Keys are for individual use only. Service accounts for headless use are not
   available yet (expected end of 2026 or 2027 Q1). The robot runs under the
