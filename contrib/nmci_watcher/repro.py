@@ -28,7 +28,10 @@ UUID_RE = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I
 )
 
-TF_GIT_URL = "https://github.com/NetworkManager/NetworkManager-ci.git"
+# gitlab.freedesktop.org is the only allowed URL for this repo on the TF
+# 'redhat' ranch (repository allowlist, see docs.testing.farm.io); the GitHub
+# mirror is rejected with "Repository URL is not allowed"
+TF_GIT_URL = "https://gitlab.freedesktop.org/NetworkManager/NetworkManager-ci.git"
 TF_GIT_REF = "vb/nmci-watcher"
 TF_PLAN = "watcher-repro"
 TF_API = "https://api.dev.testing-farm.io/v0.1"
