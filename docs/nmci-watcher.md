@@ -91,7 +91,8 @@ token with the `groups:history` scope, channel id in
 Replies go through the incoming webhook, so no `chat:write` scope is needed.
 One command runs at a time; `analyze` can take minutes.
 
-- `analyze <test>` — deep analysis of one test (see below)
+- `analyze <test>` — deep analysis of one test (see below); free text after the
+  test name is passed to the analysis agent as the developer's instruction
 - `analyze and do MR for <test>` — analysis, plus a draft merge request when
   the fix belongs in the test
 - `<test> is solved` / `suppress <test>` — hide the finding until the test
@@ -100,6 +101,11 @@ One command runs at a time; `analyze` can take minutes.
 - `unsuppress <test>` — show it again
 - `list` / `status` — current findings with their verdicts
 - `help`
+
+Anything that is not a known command is given to the same model with the
+current findings as context (`prompts/bot.md`): it decides the action
+(analyze, suppress, unsuppress, list, or a free answer) and which test the
+developer means, so plain language works too.
 
 ## Deep analysis
 
