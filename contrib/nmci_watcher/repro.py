@@ -29,9 +29,10 @@ UUID_RE = re.compile(
 )
 IP_RE = re.compile(r"\b(?:10|2620:00c0)\.[0-9a-f.:]+\b|\b10\.\d+\.\d+\.\d+\b")
 
-TF_GIT_URL = "https://gitlab.freedesktop.org/NetworkManager/NetworkManager-ci.git"
+TF_GIT_URL = "https://github.com/NetworkManager/NetworkManager-ci.git"
 TF_GIT_REF = "vb/nmci-watcher"
 TF_PLAN = "watcher-repro"
+TF_API = "https://api.dev.testing-farm.io/v0.1"
 NMCI_URL = "https://github.com/NetworkManager/NetworkManager-ci.git"
 MAX_ATTEMPTS = 10
 PROVISION_TIMEOUT = 45 * 60
@@ -178,44 +179,59 @@ def tf_request(token: str, compose: str, arch: str = "x86_64") -> str:
         "--arch",
         arch,
         "--reserve",
+        "--no-wait",
     ]
     if os.path.exists(pub_key):
         argv += ["--ssh-public-key", pub_key]
     rc, out = run_cmd(argv, timeout=600, env=tf_env(token))
     m = UUID_RE.search(out)
     if rc != 0 or not m:
+        request_id = m.group(0) if m else None
+        if request_id:
+            # submitted but the CLI still failed: do not orphan the machine
+            tf_cancel(token, request_id)
+            raise ReproError(
+                f"request {request_id} was submitted but the CLI failed "
+                f"(cancelled): {out.strip()[:200]}"
+            )
         raise ReproError(f"testing-farm request failed: {out.strip()[:400]}")
     return m.group(0)
 
 
 def tf_status(token: str, request_id: str) -> Dict[str, str]:
-    rc, out = run_cmd(
-        [tf_binary(), "request", "status", "--id", request_id],
-        timeout=120,
-        env=tf_env(token),
-    )
-    state = "unknown"
-    m = re.search(r"\bstate:?\s*(\w+)", out)
-    if m:
-        state = m.group(1)
-    elif rc == 0 and '"state"' in out:
-        try:
-            state = json.loads(out).get("state", state)
-        except ValueError:
-            pass
+    """State, guest hostname and the running stage, from the REST API."""
+    import requests as requests_lib
+
+    try:
+        resp = requests_lib.get(
+            f"{TF_API}/requests/{request_id}",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=60,
+        )
+        body = resp.json()
+    except (requests_lib.RequestException, ValueError) as exc:
+        return {"state": f"unknown ({exc})", "host": None, "stage": "", "output": ""}
     host = None
-    m = re.search(r"hostname:?\s*([0-9a-zA-Z.:-]+)", out)
-    if m:
-        host = m.group(1)
-    else:
-        m = IP_RE.search(out)
-        if m:
-            host = m.group(0)
-    return {"state": state, "host": host, "output": out}
+    for env in body.get("environments_provisioned") or []:
+        for guest in env.get("guests") or []:
+            host = guest.get("hostname") or host
+    stage = ""
+    stages = (body.get("run") or {}).get("stages") or {}
+    for name, parts in stages.items():
+        for part in parts:
+            status = part.get("status")
+            if status == "running":
+                stage = f"{name}/{part.get('stage', '')}"
+    return {
+        "state": body.get("state", "unknown"),
+        "host": host,
+        "stage": stage,
+        "output": json.dumps(body.get("notes") or [])[:200],
+    }
 
 
 def tf_cancel(token: str, request_id: str) -> None:
-    run_cmd([tf_binary(), "cancel", "--id", request_id], timeout=120, env=tf_env(token))
+    run_cmd([tf_binary(), "cancel", request_id], timeout=120, env=tf_env(token))
 
 
 def tf_composes(token: str) -> List[str]:
@@ -347,24 +363,31 @@ def repro_test(test: str, args, progress=None) -> dict:
         progress(f":clock1: request {request_id} submitted, waiting for the machine…")
     host = None
     deadline = time.time() + PROVISION_TIMEOUT
+    last_stage = ""
     try:
         while time.time() < deadline:
             status = tf_status(token, request_id)
             if status["state"] in ("error", "failed"):
                 raise ReproError(
-                    f"provisioning failed: {status['output'].strip()[:300]}"
+                    f"provisioning failed: {status['output'] or status['state']}"
                 )
-            if (
-                status["state"] in ("running", "complete", "done", "passed")
-                and status["host"]
-            ):
+            if status["stage"] and status["stage"] != last_stage:
+                last_stage = status["stage"]
+                if progress:
+                    progress(f":hourglass: {status['stage']}…")
+            if status["host"] and status["state"] in ("running", "complete"):
                 host = status["host"]
                 break
+            if status["state"] == "complete" and not status["host"]:
+                raise ReproError(
+                    "the request finished without a machine "
+                    f"({status['output'] or 'no notes'})"
+                )
             time.sleep(POLL_SECONDS)
         if not host:
             raise ReproError(
                 f"no machine after {PROVISION_TIMEOUT // 60} min, "
-                f"last status: {status['output'].strip()[:200]}"
+                f"last status: {status['output'] or status['state']}"
             )
         if progress:
             progress(

@@ -79,6 +79,7 @@ def test_find_latest_failure_walks_cache(tmp_path):
 def test_tf_request_parses_uuid(monkeypatch):
     def fake_run(argv, timeout=120, env=None):
         assert "--reserve" in argv
+        assert "--no-wait" in argv
         assert any("id_rsa.pub" in a for a in argv)
         return (
             0,
@@ -92,14 +93,50 @@ def test_tf_request_parses_uuid(monkeypatch):
     )
 
 
-def test_tf_status_parses_state_and_host(monkeypatch):
+def test_tf_request_cancels_when_cli_fails_after_submit(monkeypatch):
+    calls = []
+
     def fake_run(argv, timeout=120, env=None):
-        return 0, "state: running\nhostname: 10.30.84.44\n"
+        calls.append(argv)
+        return 1, "blah request id: c1c1c1c1-2222-3333-4444-555555555555 boom"
 
     monkeypatch.setattr(repro, "run_cmd", fake_run)
+    try:
+        repro.tf_request("token", "RHEL-10.2")
+        assert False, "should raise"
+    except repro.ReproError as exc:
+        assert "cancelled" in str(exc)
+    # the second call was the cancel with the request id as an argument
+    assert calls[1][-1] == "c1c1c1c1-2222-3333-4444-555555555555"
+
+
+class FakeResponse:
+    def __init__(self, body):
+        self.body = body
+
+    def json(self):
+        return self.body
+
+
+def test_tf_status_parses_state_host_and_stage(monkeypatch):
+    import requests as requests_lib
+
+    body = {
+        "state": "running",
+        "environments_provisioned": [{"guests": [{"hostname": "10.30.84.44"}]}],
+        "run": {"stages": {"pipeline": [{"stage": "testing", "status": "running"}]}},
+        "notes": [],
+    }
+
+    def fake_get(url, headers=None, timeout=None):
+        assert url.endswith("/requests/abc")
+        return FakeResponse(body)
+
+    monkeypatch.setattr(requests_lib, "get", fake_get)
     status = repro.tf_status("token", "abc")
     assert status["state"] == "running"
     assert status["host"] == "10.30.84.44"
+    assert status["stage"] == "pipeline/testing"
 
 
 def test_resolve_compose(monkeypatch):
