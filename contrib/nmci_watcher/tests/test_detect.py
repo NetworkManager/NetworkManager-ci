@@ -13,6 +13,7 @@ def record(
     fails_in_window=0,
     window_builds=0,
     occurrences=None,
+    builds_since_last_fail=0,
 ):
     return collect.FailureRecord(
         project=project,
@@ -30,6 +31,7 @@ def record(
         fails_in_window=fails_in_window,
         window_builds=window_builds,
         occurrences=occurrences or [],
+        builds_since_last_fail=builds_since_last_fail,
     )
 
 
@@ -88,11 +90,27 @@ def test_recurring_failure_passing_now_is_reported():
         fails_in_window=3,
         window_builds=27,
         occurrences=[295, 293, 290],
+        builds_since_last_fail=2,
     )
     (finding,) = detect.detect([status(rec)], {}).findings
     assert "recurring" in finding.flags
     assert "intermittent" in finding.flags
     assert not finding.currently_failing
+
+
+def test_old_recurring_failure_passing_now_is_skipped():
+    rec = record(
+        "a",
+        "upstream",
+        "t_old",
+        streak=0,
+        stats=collect.TestStats(27, 24, 3, 0),
+        fails_in_window=3,
+        window_builds=27,
+        occurrences=[295, 293, 290],
+        builds_since_last_fail=20,
+    )
+    assert detect.detect([status(rec)], {}).findings == []
 
 
 def test_single_old_failure_passing_now_is_skipped():
@@ -105,6 +123,7 @@ def test_single_old_failure_passing_now_is_skipped():
         fails_in_window=1,
         window_builds=27,
         occurrences=[290],
+        builds_since_last_fail=3,
     )
     assert detect.detect([status(rec)], {}).findings == []
 

@@ -160,8 +160,13 @@ def build_facts(
             )
     else:
         ids = ", ".join(f"#{i}" for i in p.occurrences[:10])
+        when = (
+            f", the last one {p.builds_since_last_fail} build(s) ago"
+            if p.builds_since_last_fail > 1
+            else ""
+        )
         lines.append(
-            f"- the test PASSES in the latest build, but failed in {p.fails_in_window} of the last {p.window_builds} builds (with passes in between): {ids}"
+            f"- the test PASSES in the latest build, but failed in {p.fails_in_window} of the last {p.window_builds} builds (with passes in between{when}): {ids}"
         )
     if p.first_failed_at:
         lines.append(f"- first failed on {p.first_failed_at:%Y-%m-%d}")

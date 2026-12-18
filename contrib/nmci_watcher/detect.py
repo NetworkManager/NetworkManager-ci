@@ -7,6 +7,10 @@ from typing import Dict, List, Set
 
 from collect import KIND_RANK, FailureRecord, ProjectStatus
 
+# a recurring failure is only reported while its most recent failure is
+# fresher than this many builds, otherwise it is old news
+RECENT_BUILDS = 10
+
 
 @dataclass
 class Finding:
@@ -57,8 +61,12 @@ def detect(statuses: List[ProjectStatus], seen: Dict[str, dict]) -> Detection:
         finding = Finding(test, records)
         if any(r.fails_in_window >= 2 for r in records):
             finding.flags.add("recurring")
-        if not finding.currently_failing and "recurring" not in finding.flags:
-            # a single failure in the window, passing now: not worth a report
+        if not finding.currently_failing and not any(
+            r.fails_in_window >= 2 and r.builds_since_last_fail <= RECENT_BUILDS
+            for r in records
+        ):
+            # passing now, and either a single failure or only old ones:
+            # not worth a report
             continue
         if any(record_key(r) not in seen for r in records):
             finding.flags.add("new")

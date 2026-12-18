@@ -97,6 +97,7 @@ def test_recurring_failure_not_in_the_last_build():
     assert rec.fails_in_window == 3
     assert rec.window_builds == 6
     assert rec.occurrences == [295, 293, 290]
+    assert rec.builds_since_last_fail == 1
     assert rec.last_build_id == 295
     assert rec.report_url == "https://r/295.html"
     assert rec.first_failed_build == 290

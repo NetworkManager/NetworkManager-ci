@@ -93,6 +93,7 @@ class FailureRecord:
     fails_in_window: int = 0
     window_builds: int = 0
     occurrences: List[int] = field(default_factory=list)
+    builds_since_last_fail: int = 0
 
     @property
     def never_passed(self) -> bool:
@@ -261,6 +262,7 @@ def summarize(
         status.suspect = ", ".join(reasons)
     # every test that failed anywhere in the cached history, newest build first
     window_fails: Dict[str, List[Build]] = {}
+    index_by_id = {b.id: i for i, b in enumerate(finished)}
     for build in finished:
         for test in build.failures:
             if test != "UNDEFINED":
@@ -301,6 +303,7 @@ def summarize(
                 fails_in_window=len(failing),
                 window_builds=len(finished),
                 occurrences=[b.id for b in failing],
+                builds_since_last_fail=index_by_id[latest_fail.id],
             )
         )
     return status

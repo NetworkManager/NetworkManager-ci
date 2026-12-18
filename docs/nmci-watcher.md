@@ -25,7 +25,9 @@ cache JSON -> collect -> detect -> fetch+trim report -> triage (model) -> markdo
    a test that fails repeatedly with passes in between is reported as
    `recurring` (with the list of failing builds) even when it passes now, so
    the report shows where a failure occurs, not just whether it occurs today.
-   A single old failure that passes now is not reported.
+   A single old failure that passes now is not reported, and a recurring
+   failure leaves the report once its last failure is more than 10 builds
+   old (it then shows under "No longer failing" once, like any other).
    Order: downstream, upstream on RHEL, CentOS; then the longest streak.
 3. **fetch and trim**: downloads the FAIL report (no login needed) and keeps the
    error message, the traceback (without the list of steps that follows it), the
@@ -168,6 +170,27 @@ Limits of this evaluation: 20 cases, one seed, no labels made by hand for most
 of them, no Jira context. Repeat it after each change of the prompt, the excerpt
 or the model, and keep the criteria: usable JSON at least 95 %, no invented
 evidence, `unknown` at most 40 %, same category twice at least 85 %.
+
+### Re-run with GLM 5.3 (2026-12-18)
+
+Same replay (`--seed 1`) after switching to GLM 5.3 with no `max_tokens` limit.
+The cache only still held 13 of the 20 cases, and 4 reports were not
+downloadable from the test machine, so 9 cases are directly comparable
+(results in `~/.config/opencode/worklog/nmci-eval-glm-2026-12-18/`):
+
+| | Inkling-2-Small (11 Dec, 20 cases) | GLM 5.3 adaptive (18 Dec, 9 cases) |
+|---|---|---|
+| usable JSON | 85 % | 89 % (the only miss was a network timeout, every answer that arrived parsed) |
+| category `unknown` | 55 % | 22 % / 33 % |
+| invented evidence | 0 | 0 |
+| risky advice | 0 | 0 |
+| same category twice | 70 % | 67 % |
+| confidence high | 0 % | 0 % (but the daily run, with Jira/MR context, gives `high`) |
+
+The empty-answer problem is gone (`finish_reason=length` never appeared).
+`flaky` vs `environment` flips caused most of the instability; the daily runs
+show concrete causes (entitlement registration, QEMU QMP, nl80211 transient
+errors) with `medium` to `high` confidence, which Inkling never gave.
 
 ## Running
 

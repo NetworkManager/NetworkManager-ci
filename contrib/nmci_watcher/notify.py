@@ -79,14 +79,18 @@ def build_message(
     lines = [head]
     if new:
         lines.append("*New*")
+        items = new[:MAX_LINES]
         lines += [
             "• " + _finding_line(f["test"], f["projects"], f.get("result"))
-            for f in new[:MAX_LINES]
+            for f in items
         ]
+        if len(new) > MAX_LINES:
+            lines.append(f"• and {len(new) - MAX_LINES} more, see the full report")
     if changed:
         lines.append("*Changed*")
+        items = changed[:MAX_LINES]
         changed_lines = []
-        for c in changed[:MAX_LINES]:
+        for c in items:
             if c["old_category"] is None:
                 old = "not classified"
             else:
@@ -96,9 +100,13 @@ def build_message(
                 f"*{c['result']['category']} ({c['result']['confidence']})*"
             )
         lines += changed_lines
+        if len(changed) > MAX_LINES:
+            lines.append(f"• and {len(changed) - MAX_LINES} more, see the full report")
     if resolved:
         lines.append("*No longer failing*")
         lines += [f"• `{t}`" for t in resolved[:MAX_LINES]]
+        if len(resolved) > MAX_LINES:
+            lines.append(f"• and {len(resolved) - MAX_LINES} more, see the full report")
     if report_url:
         lines.append(f"Full report: {report_url}")
     return "\n".join(lines)
