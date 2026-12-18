@@ -27,7 +27,6 @@ BEAKER_JOB_RE = re.compile(r"beaker\.engineering\.redhat\.com/jobs/(\d+)")
 UUID_RE = re.compile(
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I
 )
-IP_RE = re.compile(r"\b(?:10|2620:00c0)\.[0-9a-f.:]+\b|\b10\.\d+\.\d+\.\d+\b")
 
 TF_GIT_URL = "https://github.com/NetworkManager/NetworkManager-ci.git"
 TF_GIT_REF = "vb/nmci-watcher"
