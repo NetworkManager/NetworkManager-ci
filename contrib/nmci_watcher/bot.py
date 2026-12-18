@@ -91,6 +91,18 @@ class Slack:
         )
         return body.get("messages", [])
 
+    def replies(
+        self, channel: str, ts: str, oldest: Optional[str] = None
+    ) -> List[dict]:
+        body = self._get(
+            "conversations.replies",
+            channel=channel,
+            ts=ts,
+            oldest=oldest or "0",
+            limit=50,
+        )
+        return body.get("messages", [])
+
 
 def parse_command(text: str) -> Optional[dict]:
     """Return the command in a message, or None when it is not a command."""
@@ -343,18 +355,18 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
         reply(cmd.get("reply") or "I did not understand that.")
 
 
-def load_last_ts(path: str) -> str:
+def load_bot_state(path: str) -> dict:
     try:
         with open(path, encoding="utf-8") as f:
-            return str(json.load(f).get("last_ts", "0"))
+            return json.load(f)
     except (OSError, ValueError):
-        return "0"
+        return {"last_ts": "0", "threads": {}}
 
 
-def save_last_ts(path: str, ts: str) -> None:
+def save_bot_state(path: str, state: dict) -> None:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"last_ts": ts}, f)
+        json.dump(state, f)
 
 
 def run_bot(args) -> None:
@@ -368,22 +380,23 @@ def run_bot(args) -> None:
     bot_id = slack.bot_user_id()
     log.info("bot user id %s, channel %s", bot_id, args.channel)
     ts_path = os.path.join(args.state_dir, "bot.json")
-    last = load_last_ts(ts_path)
-    if last == "0":
+    state = load_bot_state(ts_path)
+    threads = state.setdefault("threads", {})
+    if state.get("last_ts", "0") == "0":
         # never reply to anything written before the bot started
         messages = slack.history(args.channel)
-        last = max((m["ts"] for m in messages), default="0")
-        save_last_ts(ts_path, last)
-        log.info("starting after ts %s", last)
+        state["last_ts"] = max((m["ts"] for m in messages), default="0")
+        save_bot_state(ts_path, state)
+        log.info("starting after ts %s", state["last_ts"])
     while True:
         try:
-            messages = slack.history(args.channel, oldest=last)
+            messages = slack.history(args.channel, oldest=state["last_ts"])
         except notify.NotifyError as exc:
             log.warning("history failed: %s", exc)
             time.sleep(POLL_SECONDS)
             continue
         for msg in sorted(messages, key=lambda m: m["ts"]):
-            last = msg["ts"]
+            state["last_ts"] = msg["ts"]
             if msg.get("user") == bot_id or msg.get("bot_id"):
                 continue
             cmd = parse_command(msg.get("text", ""))
@@ -400,9 +413,57 @@ def run_bot(args) -> None:
             def reply(text: str, ts=msg["ts"]) -> None:
                 notify.send(webhook, text, thread_ts=ts)
 
+            if cmd.get("test"):
+                threads[msg["ts"]] = {"test": cmd["test"], "last": msg["ts"]}
             execute(cmd, args, webhook, reply)
-        save_last_ts(ts_path, last)
+        try:
+            poll_threads(slack, threads, bot_id, args, webhook)
+        except notify.NotifyError as exc:
+            log.warning("thread poll failed: %s", exc)
+        save_bot_state(ts_path, state)
         time.sleep(POLL_SECONDS)
+
+
+def poll_threads(slack, threads, bot_id, args, webhook) -> None:
+    """Read new replies in known threads and run them as commands.
+
+    A reply like "can you reproduce this?" inherits the test of the
+    thread it was written in, so "this" resolves without repeating the name.
+    """
+    for parent_ts, info in list(threads.items()):
+        try:
+            replies = slack.replies(args.channel, parent_ts, oldest=info.get("last"))
+        except notify.NotifyError as exc:
+            log.warning("replies of %s failed: %s", parent_ts, exc)
+            continue
+        for msg in sorted(replies, key=lambda m: m["ts"]):
+            info["last"] = msg["ts"]
+            if msg.get("user") == bot_id or msg.get("bot_id"):
+                continue
+            if msg["ts"] == parent_ts:
+                continue
+            text = msg.get("text", "")
+            context = (
+                f"(a reply in the thread about test `{info['test']}`) "
+                if info.get("test")
+                else ""
+            )
+            cmd = parse_command(text)
+            if not cmd:
+                action = route_message(f"{context}The developer writes: {text}", args)
+                cmd = action_to_command(action) if action else None
+                if cmd is None:
+                    log.info("no action for thread reply: %s", text)
+                    continue
+            if not cmd.get("test") and info.get("test"):
+                # "this" = the test of the thread
+                cmd["test"] = info["test"]
+            log.info("thread command in %s: %s", parent_ts, text)
+
+            def reply(text: str, ts=parent_ts) -> None:
+                notify.send(webhook, text, thread_ts=ts)
+
+            execute(cmd, args, webhook, reply)
 
 
 def main(argv=None) -> int:
