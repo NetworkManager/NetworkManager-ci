@@ -47,6 +47,7 @@ RE_ANALYZE = re.compile(
     r"^analyze\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?\s*(.*)",
     re.I,
 )
+RE_RELEASE = re.compile(r"^release\s+[`]?([\w.]+)[`]?", re.I)
 RE_REPRO = re.compile(
     r"^repro(?:duce)?\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?",
     re.I,
@@ -138,6 +139,10 @@ def parse_command(text: str) -> Optional[dict]:
                 re.search(r"\b(do|make|create|open)\b.*\b(MR|merge)", text, re.I)
             ),
         }
+    m = RE_RELEASE.match(text)
+    if m:
+        test = None if m.group(1).lower() == "this" else m.group(1)
+        return {"cmd": "release", "test": test}
     m = RE_UNSUPPRESS.match(text)
     if m:
         return {"cmd": "unsuppress", "test": m.group(1)}
@@ -184,9 +189,10 @@ def status_text(source: str, state_dir: str, verify_tls: bool = False) -> str:
 
 
 HELP_TEXT = """Commands (or just ask in plain words, a router figures it out):
-• `analyze <test>` — deep analysis of a failing test
+• `analyze <test>` — deep analysis of a failing test (static: reports + git; when a repro left a reserved machine, it analyzes ON that machine)
 • `analyze and do MR for <test>` — analysis + draft merge request when a fix is found
-• `repro <test>` — reproduce the failure on a disposable Testing Farm machine (installs the same NM build as the failing nightly, runs the test in a loop; 20-60 min, no Kerberos)
+• `repro <test>` — reproduce on a disposable Testing Farm machine (same compose + NM build as the failing nightly; the machine stays reserved when it reproduces)
+• `release <test>` — free the machine a repro left reserved
 • `<test> is solved` / `suppress <test>` — hide the finding (returns after 3 failing builds in a row)
 • `unsuppress <test>` — show a suppressed test again
 • `list` / `status` — current findings
@@ -263,18 +269,25 @@ def route_message(text: str, args) -> Optional[dict]:
 
 def _repro_summary(result: dict) -> str:
     if result["reproduced"]:
+        count = (
+            f"{result['attempts']} passing attempt(s)"
+            if result["attempts"] is not None
+            else "an unknown number of attempts"
+        )
         head = (
             f":rotating_light: *`{result['test']}` reproduced* on {result['host']} "
             f"({result['compose']}, {result['project']} build #{result['build']}): "
-            f"failed after {result['attempts']} passing attempt(s)."
+            f"failed after {count}."
         )
     else:
         head = (
             f":tada: *`{result['test']}` did not reproduce* in "
-            f"{result['attempts']} attempts on {result['host']} "
-            f"({result['compose']})."
+            f"{result['attempts'] if result['attempts'] is not None else MAX_ATTEMPTS} "
+            f"attempts on {result['host']} ({result['compose']})."
         )
     parts = [head]
+    if result.get("conn_note"):
+        parts.append(f":warning: {result['conn_note']}")
     investigation = result.get("investigation")
     if investigation:
         import analysis
@@ -291,6 +304,8 @@ def _repro_summary(result: dict) -> str:
 def action_to_command(action: dict) -> Optional[dict]:
     """Translate the router action into the same shape parse_command returns."""
     kind = action.get("action")
+    if kind == "release":
+        return {"cmd": "release", "test": action.get("test", "")}
     if kind == "repro":
         return {
             "cmd": "repro",
@@ -341,8 +356,35 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
             reply(f"`{cmd['test']}` was not suppressed.")
     elif cmd["cmd"] == "analyze":
         import analysis
+        import repro
 
-        progress = lambda text: reply(text)  # noqa: E731 - thread post
+        reserved = None
+        if cmd["test"]:
+            import state as state_mod
+
+            st = state_mod.State(os.path.join(args.state_dir, "state.json"))
+            reserved = st.get_reserved(cmd["test"])
+        if reserved:
+            # a repro left a machine with the live failure on it
+            reply(
+                f"A reserved machine from a previous repro exists "
+                f"(`{reserved['host']}`). Analyzing on it…"
+            )
+            try:
+                result = repro.analyze_on_reserved(
+                    cmd["test"], args, want_mr=cmd["mr"], progress=lambda t: reply(t)
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.exception("on-machine analysis failed")
+                reply(
+                    f"Analysis on the machine failed: `{type(exc).__name__}: {exc}` "
+                    "— falling back to the static analysis…"
+                )
+            else:
+                reply(analysis.format_result(result))
+                if result.get("mr_url"):
+                    reply(f"Draft merge request: {result['mr_url']}")
+                return
         reply(f"Analyzing `{cmd['test']}`, this takes a few minutes…")
         try:
             result = analysis.analyze_test(
@@ -350,7 +392,7 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
                 args,
                 want_mr=cmd["mr"],
                 instruction=cmd.get("instruction"),
-                progress=progress,
+                progress=lambda t: reply(t),
             )
         except Exception as exc:  # noqa: BLE001 - report everything to the channel
             log.exception("analysis failed")
@@ -359,6 +401,13 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
         reply(analysis.format_result(result))
         if result.get("mr_url"):
             reply(f"Draft merge request: {result['mr_url']}")
+    elif cmd["cmd"] == "release":
+        import repro
+
+        if not cmd.get("test"):
+            reply("Release what? Write e.g. `release <test>`.")
+            return
+        reply(repro.release_machine(cmd["test"], args, progress=lambda t: reply(t)))
     elif cmd["cmd"] == "repro":
         import repro
 

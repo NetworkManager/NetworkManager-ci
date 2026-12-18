@@ -19,6 +19,7 @@ class State:
         self.excerpts: Dict[str, dict] = {}
         self.notified: Dict[str, dict] = {}
         self.suppressed: Dict[str, dict] = {}
+        self.reserved: Dict[str, dict] = {}
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
@@ -27,6 +28,7 @@ class State:
             self.excerpts = data.get("excerpts", {})
             self.notified = data.get("notified", {})
             self.suppressed = data.get("suppressed", {})
+            self.reserved = data.get("reserved", {})
 
     def mark_seen(self, keys: Iterable[str], now: Optional[float] = None) -> None:
         now = time.time() if now is None else now
@@ -69,6 +71,16 @@ class State:
     def unsuppress(self, test: str) -> None:
         self.suppressed.pop(test, None)
 
+    def keep_reserved(self, test: str, info: dict, now: Optional[float] = None) -> None:
+        """Remember a Testing Farm machine reserved for a test."""
+        self.reserved[test] = dict(info, ts=time.time() if now is None else now)
+
+    def get_reserved(self, test: str) -> Optional[dict]:
+        return self.reserved.get(test)
+
+    def clear_reserved(self, test: str) -> None:
+        self.reserved.pop(test, None)
+
     def purge(self, now: Optional[float] = None) -> None:
         now = time.time() if now is None else now
         self.seen = {
@@ -102,6 +114,7 @@ class State:
                     "excerpts": self.excerpts,
                     "notified": self.notified,
                     "suppressed": self.suppressed,
+                    "reserved": self.reserved,
                 },
                 f,
                 indent=1,

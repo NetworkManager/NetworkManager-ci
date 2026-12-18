@@ -375,7 +375,12 @@ journalctl -u NetworkManager --no-pager | tail -n 150
 
 
 def repro_test(test: str, args, progress=None) -> dict:
-    """Full pipeline; the Testing Farm machine is always cancelled."""
+    """Provision a machine, run the test loop, and report.
+
+    When the failure reproduces, the machine is left installed and
+    reserved (with the failed state on it) and remembered in the state,
+    so `investigate` can continue on it; otherwise it is released.
+    """
     token = read_token()
     if not token:
         raise ReproError("no Testing Farm token found")
@@ -410,6 +415,7 @@ def repro_test(test: str, args, progress=None) -> dict:
     host = None
     deadline = time.time() + PROVISION_TIMEOUT
     last_stage = ""
+    result = None
     try:
         while time.time() < deadline:
             status = tf_status(token, request_id)
@@ -455,7 +461,26 @@ def repro_test(test: str, args, progress=None) -> dict:
             progress=progress,
         )
         m = re.search(r"REPRO_RESULT attempts=(\d+)", out)
-        attempts = int(m.group(1)) if m else -1
+        passed_attempts = len(re.findall(r"ATTEMPT \d+ passed", out))
+        conn_note = None
+        if m:
+            attempts = int(m.group(1))
+            reproduced = attempts < MAX_ATTEMPTS
+        elif rc != 0 or passed_attempts > 0:
+            # the loop only ends by itself when the test fails; losing the
+            # connection mid-loop means the failing run broke the machine
+            attempts = passed_attempts
+            reproduced = True
+            conn_note = (
+                "the connection to the machine was lost during the test loop "
+                f"({passed_attempts} attempt(s) had passed before that) — the "
+                "failing run most likely took the machine's connectivity with "
+                "it. The machine is kept reserved in its post-failure state."
+            )
+        else:
+            attempts = None
+            reproduced = False
+            conn_note = "the run produced no result"
         result = {
             "test": test,
             "project": failure["project_name"],
@@ -464,31 +489,142 @@ def repro_test(test: str, args, progress=None) -> dict:
             "host": host,
             "request_id": request_id,
             "attempts": attempts,
-            "reproduced": attempts < MAX_ATTEMPTS,
+            "reproduced": reproduced,
+            "conn_note": conn_note,
             "output_tail": out[-3000:],
         }
         if progress:
-            verdict = (
-                f":tada: could NOT reproduce in {MAX_ATTEMPTS} attempts"
-                if not result["reproduced"]
-                else f":rotating_light: REPRODUCED after {attempts} passing attempt(s)"
-            )
-            progress(f"{verdict} on {host}")
+            if result["reproduced"]:
+                count = (
+                    f"{attempts} passing attempt(s)"
+                    if attempts is not None
+                    else "an unknown number of attempts"
+                )
+                progress(f":rotating_light: REPRODUCED after {count} on {host}")
+            else:
+                progress(
+                    f":tada: could NOT reproduce in {MAX_ATTEMPTS} attempts on {host}"
+                )
+            if conn_note:
+                progress(f":warning: {conn_note}")
         if result["reproduced"]:
-            result["investigation"] = investigate_on_machine(
-                test, host, args, result, progress=progress, want_mr=want_mr
+            progress(
+                f":warning: the machine stays reserved — say `analyze this` "
+                "to find the cause on it, or `release this` to free it."
             )
+            _keep_machine(args, result)
         return result
     finally:
-        tf_cancel(token, request_id)
-        if progress:
-            progress(":recycle: Testing Farm request cancelled, machine released")
+        if not (result and result.get("reproduced")):
+            tf_cancel(token, request_id)
+            if progress:
+                progress(":recycle: Testing Farm request cancelled, machine released")
 
 
 def _make_source(args):
     import collect
 
     return collect.Source(args.source, args.verify_tls)
+
+
+def _state(args):
+    import state as state_mod
+
+    return state_mod.State(os.path.join(args.state_dir, "state.json"))
+
+
+def _keep_machine(args, result: dict) -> None:
+    st = _state(args)
+    st.keep_reserved(
+        result["test"],
+        {
+            "host": result["host"],
+            "request_id": result["request_id"],
+            "compose": result["compose"],
+            "project": result["project"],
+            "build": result["build"],
+            "attempts": result["attempts"],
+        },
+    )
+    st.save()
+
+
+def analyze_on_reserved(test: str, args, want_mr: bool = False, progress=None) -> dict:
+    """Agent analysis on the machine a previous repro left reserved."""
+    st = _state(args)
+    info = st.get_reserved(test)
+    if not info:
+        raise ReproError(
+            f"no reserved machine for `{test}` — it is only kept when the "
+            "failure reproduces (`repro " + test + "`)"
+        )
+    token = read_token()
+    if not token:
+        raise ReproError("no Testing Farm token found")
+    # a quick probe before burning model calls on a dead machine
+    rc, _ = run_cmd(
+        [
+            "ssh",
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            "ConnectTimeout=20",
+            "-o",
+            "LogLevel=ERROR",
+            f"root@{info['host']}",
+            "echo alive",
+        ],
+        timeout=45,
+    )
+    if rc != 0:
+        raise ReproError(
+            f"the reserved machine `{info['host']}` is unreachable (the failing "
+            "test most likely broke its connectivity) — say `release this` and "
+            "re-run `repro this` if you need a fresh machine"
+        )
+    if progress:
+        progress(
+            f":microscope: analyzing on the reserved machine `{info['host']}` "
+            "(ssh, journal, live state)…"
+        )
+    result = investigate_on_machine(
+        test,
+        info["host"],
+        args,
+        {
+            "project": info.get("project", ""),
+            "build": info.get("build", ""),
+            "compose": info.get("compose", ""),
+            "output_tail": "",
+            "attempts": info.get("attempts", -1),
+        },
+        progress=progress,
+        want_mr=want_mr,
+    )
+    if progress:
+        progress(
+            "The machine is still reserved — say `release this` when you are "
+            "done with it."
+        )
+    return result
+
+
+def release_machine(test: str, args, progress=None) -> str:
+    """Free the machine a repro left reserved."""
+    st = _state(args)
+    info = st.get_reserved(test)
+    if not info:
+        return f"No reserved machine for `{test}`."
+    token = read_token()
+    if token:
+        tf_cancel(token, info["request_id"])
+    st.clear_reserved(test)
+    st.save()
+    if progress:
+        progress(f":recycle: released {info['host']}")
+    return f"Released `{info['host']}`."
 
 
 INVESTIGATION_PROMPT_FILE = os.path.join(

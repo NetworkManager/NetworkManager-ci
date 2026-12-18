@@ -3,6 +3,13 @@ import json
 import repro
 
 
+def test_action_to_command_release():
+    assert bot_action({"action": "release", "test": "t_x"}) == {
+        "cmd": "release",
+        "test": "t_x",
+    }
+
+
 def test_action_to_command_repro():
     assert bot_action({"action": "repro", "test": "t_x"}) == {
         "cmd": "repro",

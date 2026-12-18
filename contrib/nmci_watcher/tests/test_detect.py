@@ -141,6 +141,19 @@ def test_suppressed_finding_is_hidden_until_it_breaks_the_streak():
     assert finding.test == "t_annoying"
 
 
+def test_state_reserved_roundtrip(tmp_path):
+    import state
+
+    st = state.State(str(tmp_path / "state.json"))
+    st.keep_reserved("t_x", {"host": "192.0.2.44", "request_id": "abc"})
+    st.save()
+    again = state.State(str(tmp_path / "state.json"))
+    assert again.get_reserved("t_x")["host"] == "192.0.2.44"
+    again.clear_reserved("t_x")
+    again.save()
+    assert state.State(str(tmp_path / "state.json")).get_reserved("t_x") is None
+
+
 def test_state_suppress_roundtrip(tmp_path):
     st = state.State(str(tmp_path / "state.json"))
     st.suppress("t_x", reason="fixed upstream")
