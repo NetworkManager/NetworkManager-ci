@@ -155,11 +155,21 @@ def test_agent_loop_uses_tools_and_finishes(tmp_path):
         '"proposed_fix": null, "next_step": "check"}',
     ]
     client = FakeChat(answers, str(tmp_path))
-    result = analysis.agent_loop(client, "sys", "facts", "m")
+    progress_log = []
+    result = analysis.agent_loop(
+        client,
+        "sys",
+        "facts",
+        "m",
+        progress=lambda n, text: progress_log.append((n, text)),
+    )
     assert result["root_cause"] == "bad gate"
     # the model saw the tool output of its first call
     assert "TOOL OUTPUT:" in client.received[1]
     assert len(client.received) == 3
+    # both tool calls were reported with their command and output
+    assert progress_log[0][0] == 1 and "git log --oneline" in progress_log[0][1]
+    assert progress_log[1][0] == 2 and "read mapper.yaml" in progress_log[1][1]
 
 
 def test_agent_loop_rejects_unknown_tool(tmp_path):

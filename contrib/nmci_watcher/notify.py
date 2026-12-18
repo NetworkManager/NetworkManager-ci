@@ -112,10 +112,18 @@ def build_message(
     return "\n".join(lines)
 
 
-def send(webhook: str, text: str, session: Optional[requests.Session] = None) -> None:
+def send(
+    webhook: str,
+    text: str,
+    thread_ts: Optional[str] = None,
+    session: Optional[requests.Session] = None,
+) -> None:
     session = session or requests.Session()
+    payload = {"text": text}
+    if thread_ts:
+        payload["thread_ts"] = thread_ts
     try:
-        resp = session.post(webhook, json={"text": text}, timeout=TIMEOUT)
+        resp = session.post(webhook, json=payload, timeout=TIMEOUT)
     except requests.RequestException as exc:
         raise NotifyError(f"request failed: {type(exc).__name__}") from exc
     if resp.status_code != 200:

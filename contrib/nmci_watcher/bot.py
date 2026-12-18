@@ -282,10 +282,15 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
     elif cmd["cmd"] == "analyze":
         import analysis
 
+        progress = lambda text: reply(text)  # noqa: E731 - thread post
         reply(f"Analyzing `{cmd['test']}`, this takes a few minutes…")
         try:
             result = analysis.analyze_test(
-                cmd["test"], args, want_mr=cmd["mr"], instruction=cmd.get("instruction")
+                cmd["test"],
+                args,
+                want_mr=cmd["mr"],
+                instruction=cmd.get("instruction"),
+                progress=progress,
             )
         except Exception as exc:  # noqa: BLE001 - report everything to the channel
             log.exception("analysis failed")
@@ -352,8 +357,8 @@ def run_bot(args) -> None:
                 log.info("router action: %s", cmd)
             log.info("command from %s: %s", msg.get("user"), msg.get("text"))
 
-            def reply(text: str) -> None:
-                notify.send(webhook, text)
+            def reply(text: str, ts=msg["ts"]) -> None:
+                notify.send(webhook, text, thread_ts=ts)
 
             execute(cmd, args, webhook, reply)
         save_last_ts(ts_path, last)

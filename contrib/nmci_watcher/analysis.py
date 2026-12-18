@@ -215,8 +215,13 @@ def analysis_prompt() -> str:
         return f.read()
 
 
-def agent_loop(client: triage.Client, system: str, facts_text: str, model: str) -> dict:
-    """Let the model investigate with read-only tools until it answers."""
+def agent_loop(
+    client: triage.Client, system: str, facts_text: str, model: str, progress=None
+) -> dict:
+    """Let the model investigate with read-only tools until it answers.
+
+    progress(round_no, text) is called with every step the model takes.
+    """
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": facts_text},
@@ -252,6 +257,7 @@ def agent_loop(client: triage.Client, system: str, facts_text: str, model: str) 
                     output = run_tool(argv, client.repo)
                 except AnalysisError as exc:
                     output = f"ERROR: {exc}"
+                shown = " ".join(argv)
             elif tool == "read":
                 path = answer.get("path")
                 if not isinstance(path, str):
@@ -266,8 +272,22 @@ def agent_loop(client: triage.Client, system: str, facts_text: str, model: str) 
                         )
                     except (AnalysisError, ValueError) as exc:
                         output = f"ERROR: {exc}"
+                shown = (
+                    f"read {path} lines {answer.get('from', 1)}-{answer.get('to', 200)}"
+                )
             else:
                 output = f"ERROR: unknown tool {tool!r}, use git or read"
+                shown = str(tool)
+            if progress:
+                out_lines = output.splitlines()
+                snippet = "\n".join(out_lines[:8])[:700]
+                more = len(out_lines) - 8
+                progress(
+                    round_no + 1,
+                    f":mag: `{shown}`\n```{snippet}"
+                    + (f"\n… {more} more lines" if more > 0 else "")
+                    + "```",
+                )
             messages.append(
                 {
                     "role": "user",
@@ -287,13 +307,26 @@ def agent_loop(client: triage.Client, system: str, facts_text: str, model: str) 
 
 
 def analyze_test(
-    test: str, args, want_mr: bool = False, instruction: str = None
+    test: str, args, want_mr: bool = False, instruction: str = None, progress=None
 ) -> dict:
-    """Full pipeline: evidence -> agent loop -> optional merge request."""
+    """Full pipeline: evidence -> agent loop -> optional merge request.
+
+    progress(text) is called with the human-visible steps.
+    """
     key = triage.read_key(args.key_file)
     if not key:
         raise AnalysisError("no EnMaaS key found")
+    if progress:
+        progress(f":mag: gathering evidence for `{test}`…")
     evidence = gather_evidence(test, args)
+    if progress:
+        for occ in evidence["occurrences"]:
+            reports = ", ".join(f"#{b}" for b in sorted(occ["reports"], reverse=True))
+            builds = ", ".join(f"#{b}" for b in occ["failing_builds"][:6])
+            progress(
+                f":mag: *{occ['project']}*: failing builds {builds}"
+                + (f", reports fetched: {reports}" if reports else "")
+            )
     facts = initial_facts(evidence, args.repo)
     facts_text = (
         "FACTS:\n"
@@ -306,7 +339,13 @@ def analyze_test(
     client = triage.Client(key)
     client.repo = args.repo
     model = triage.MODELS[0]
-    result = agent_loop(client, analysis_prompt(), facts_text, model)
+    result = agent_loop(
+        client,
+        analysis_prompt(),
+        facts_text,
+        model,
+        progress=lambda n, text: progress(f"{text}") if progress else None,
+    )
     result["test"] = test
     result["mr_url"] = None
     if want_mr and result.get("proposed_fix"):
