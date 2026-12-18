@@ -680,7 +680,7 @@ def dispatch(cmd, args, webhook, reply) -> None:
         CURRENT["thread"] = threading.Thread(target=run, daemon=True)
         CURRENT["thread"].start()
         return
-    dispatch(cmd, args, webhook, reply)
+    execute(cmd, args, webhook, reply)
 
 
 def _stop_everything(args, reply) -> None:

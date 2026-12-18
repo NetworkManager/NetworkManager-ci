@@ -221,6 +221,19 @@ def test_agent_loop_rejects_unknown_tool(tmp_path):
     assert "unknown tool" in client.received[1]
 
 
+def test_dispatch_runs_short_commands_inline():
+    """Short commands must go through execute, not recurse into dispatch."""
+    seen = []
+
+    class Args:
+        state_dir = "/tmp"
+
+    reply = seen.append
+    bot.CURRENT["thread"] = None
+    bot.dispatch({"cmd": "help"}, Args(), "http://hook", reply)
+    assert seen and "Commands" in seen[0]
+
+
 def test_stop_command_parsing():
     assert bot.parse_command("stop") == {"cmd": "stop"}
     assert bot.parse_command("stop.") == {"cmd": "stop"}
