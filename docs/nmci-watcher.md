@@ -54,6 +54,18 @@ cache JSON -> collect -> detect -> fetch+trim report -> triage (model) -> markdo
    flagged. Results are cached for 7 days by test, kind and normalised error.
 7. **report**: `YYYY-MM-DD.md` and `latest.md`, by default in
    `<stats dir>/watcher/`, so it is visible next to `stats.html`.
+8. **run log**: `<state dir>/runs.jsonl`, one JSON line per run: every finding
+   with flags, verdict, model and context lines (Jira, merge requests),
+   errors, model calls, what was new/changed/resolved and whether it was
+   notified. This is the memory of what the system did and reported.
+9. **notification** (Slack): when there is news — a new finding, a changed
+   verdict or a test that stopped failing — a short message goes to the
+   `nmci-watcher` Slack channel through an incoming webhook. Quiet runs send
+   nothing. If the notification fails or no webhook is configured, the news
+   is kept and sent by the next run. The webhook URL comes from
+   `--slack-webhook`, env `SLACK_WEBHOOK_URL` or
+   `~/.config/nmci-watcher/slack-webhook` (chmod 600), never from the repo.
+   `--no-slack` switches it off.
 
 State is kept in `~/nmci-watch/state.json` (failures seen before, triage cache).
 

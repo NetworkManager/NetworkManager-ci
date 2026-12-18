@@ -17,18 +17,42 @@ class State:
         self.seen: Dict[str, dict] = {}
         self.triage: Dict[str, dict] = {}
         self.excerpts: Dict[str, dict] = {}
+        self.notified: Dict[str, dict] = {}
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             self.seen = data.get("seen", {})
             self.triage = data.get("triage", {})
             self.excerpts = data.get("excerpts", {})
+            self.notified = data.get("notified", {})
 
     def mark_seen(self, keys: Iterable[str], now: Optional[float] = None) -> None:
         now = time.time() if now is None else now
         for key in keys:
             entry = self.seen.setdefault(key, {"first_seen": now})
             entry["last_seen"] = now
+
+    def get_notified(self, test: str) -> Optional[dict]:
+        return self.notified.get(test)
+
+    def mark_notified(
+        self, test: str, result: Optional[dict], now: Optional[float] = None
+    ) -> None:
+        """Remember the last verdict that was reported (may be unclassified)."""
+        self.notified[test] = {
+            "category": result["category"] if result else None,
+            "confidence": result["confidence"] if result else None,
+            "ts": time.time() if now is None else now,
+        }
+
+    def forget_notified(self, tests: Iterable[str]) -> None:
+        for test in tests:
+            self.notified.pop(test, None)
+
+    def prune_notified(self, keep: Iterable[str], now: Optional[float] = None) -> None:
+        """Drop remembered notifications of tests that are no longer findings."""
+        keep = set(keep)
+        self.forget_notified(t for t in self.notified if t not in keep)
 
     def purge(self, now: Optional[float] = None) -> None:
         now = time.time() if now is None else now
@@ -57,7 +81,12 @@ class State:
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(
-                {"seen": self.seen, "triage": self.triage, "excerpts": self.excerpts},
+                {
+                    "seen": self.seen,
+                    "triage": self.triage,
+                    "excerpts": self.excerpts,
+                    "notified": self.notified,
+                },
                 f,
                 indent=1,
             )

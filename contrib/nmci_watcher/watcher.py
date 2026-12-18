@@ -8,17 +8,21 @@ See docs/nmci-watcher.md.
 from __future__ import annotations
 
 import argparse
+import datetime
 import logging
 import os
 import sys
+import time
 from typing import Dict, List
 
 import collect
 import detect
 import gitlab
 import jira
+import notify
 import render
 import report_fetch
+import runlog
 import state as state_mod
 import testinfo
 import triage
@@ -56,6 +60,21 @@ def parse_args(argv=None):
         "--no-gitlab", action="store_true", help="do not look for open merge requests"
     )
     p.add_argument("--no-jira", action="store_true", help="skip the Jira context")
+    p.add_argument(
+        "--no-slack",
+        action="store_true",
+        help="do not send the Slack notification",
+    )
+    p.add_argument(
+        "--slack-webhook",
+        help="Slack webhook URL or a file with it "
+        "(default: env SLACK_WEBHOOK_URL or ~/.config/nmci-watcher/slack-webhook)",
+    )
+    p.add_argument(
+        "--report-url",
+        help="public URL of latest.md, linked in the notification "
+        "(default: the written report path)",
+    )
     p.add_argument("--verify-tls", action="store_true")
     p.add_argument("--repo", default=REPO_ROOT, help="NetworkManager-ci checkout")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -66,6 +85,7 @@ def analyse(args, detection, st, warnings) -> tuple:
     results: Dict[str, dict] = {}
     errors: Dict[str, str] = {}
     contexts: Dict[str, List[str]] = {}
+    model_calls = 0
     open_mrs = None if args.no_gitlab else gitlab.OpenMrs()
     jira_auth = None if args.no_jira else jira.read_credentials()
     if not args.no_jira and not jira_auth:
@@ -127,7 +147,8 @@ def analyse(args, detection, st, warnings) -> tuple:
         results[finding.test] = result
         if result.get("model"):
             st.put_triage(key, result)
-    return results, errors, contexts
+    model_calls = client.calls if client else 0
+    return results, errors, contexts, model_calls
 
 
 def _now() -> float:
@@ -153,6 +174,7 @@ def main(argv=None) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
+    started = time.time()
     st = state_mod.State(os.path.join(args.state_dir, "state.json"))
     source = collect.Source(args.source, args.verify_tls)
     statuses = collect.collect(source)
@@ -160,8 +182,14 @@ def main(argv=None) -> int:
         f"{s.project.name}: {s.warning}" for s in statuses if s.warning
     ]
     detection = detect.detect(statuses, st.seen)
-    log.info("%d failing test(s)", len(detection.findings))
-    results, errors, contexts = analyse(args, detection, st, warnings)
+    failing = sum(1 for f in detection.findings if f.currently_failing)
+    recurring = len(detection.findings) - failing
+    log.info(
+        "%d failing test(s), %d recurring in the cached history",
+        failing,
+        recurring,
+    )
+    results, errors, contexts, model_calls = analyse(args, detection, st, warnings)
     text = render.render(detection, results, errors, warnings, contexts=contexts)
     if args.stdout:
         print(text)
@@ -173,6 +201,98 @@ def main(argv=None) -> int:
         out_dir = os.path.join(args.state_dir, "reports")
     path = write_report(text, out_dir)
     log.info("report written to %s", path)
+
+    # what is news for the notification: new findings, changed verdicts,
+    # tests that stopped failing
+    finding_tests = {f.test for f in detection.findings}
+    new = []
+    changed = []
+    for f in detection.findings:
+        res = results.get(f.test)
+        prev = st.get_notified(f.test)
+        if prev is None:
+            new.append(
+                {
+                    "test": f.test,
+                    "projects": sorted(r.project_name for r in f.records),
+                    "result": res,
+                }
+            )
+        elif res and (prev["category"], prev["confidence"]) != (
+            res["category"],
+            res["confidence"],
+        ):
+            changed.append(
+                {
+                    "test": f.test,
+                    "old_category": prev["category"],
+                    "old_confidence": prev["confidence"],
+                    "result": res,
+                }
+            )
+    resolved = sorted(t for t in st.notified if t not in finding_tests)
+
+    notified = None
+    notification_error = None
+    if not (new or changed or resolved):
+        notified = False
+    else:
+        webhook = None
+        if not args.no_slack:
+            webhook = args.slack_webhook or notify.read_webhook()
+        if webhook:
+            message = notify.build_message(
+                f"{datetime.date.today():%Y-%m-%d}",
+                {"failing": failing, "recurring": recurring},
+                new,
+                changed,
+                resolved,
+                args.report_url or path,
+            )
+            try:
+                notify.send(webhook, message)
+                notified = True
+                log.info(
+                    "notification sent: %d new, %d changed, %d resolved",
+                    len(new),
+                    len(changed),
+                    len(resolved),
+                )
+            except notify.NotifyError as exc:
+                notification_error = str(exc)
+                warnings.append(f"notification failed: {exc}")
+                log.warning("notification failed: %s", exc)
+        else:
+            log.info(
+                "no Slack webhook configured, %d news item(s) not notified",
+                len(new) + len(changed) + len(resolved),
+            )
+
+    # remember the verdicts that were reported; when the notification failed
+    # (or no webhook is configured) keep the news for the next run instead
+    if notified is not None:
+        for f in detection.findings:
+            st.mark_notified(f.test, results.get(f.test))
+        st.prune_notified(finding_tests)
+
+    runlog.append(
+        os.path.join(args.state_dir, "runs.jsonl"),
+        runlog.build_entry(
+            started,
+            detection,
+            results,
+            errors,
+            contexts,
+            warnings,
+            model_calls,
+            args.report_url or path,
+            notified,
+            notification_error,
+            [x["test"] for x in new],
+            [x["test"] for x in changed],
+            resolved,
+        ),
+    )
     st.mark_seen(detect.record_key(r) for f in detection.findings for r in f.records)
     for key in detection.resolved:
         st.seen.pop(key, None)
