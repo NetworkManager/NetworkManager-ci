@@ -68,7 +68,10 @@ State is kept in `~/nmci-watch/state.json` (failures seen before, triage cache).
 Endpoint `https://api.enmaas.devshift.net/v1` (OpenAI compatible).
 
 - Only free ($0) models are used, so the monthly budget is not touched.
-  Primary `rits/zai-org/glm-5-3`. Previously Inkling-2-Small (primary) and
+  Primary `rits/zai-org/glm-5-3` with `reasoning_effort: high` (the API also
+  accepts low/medium, which use fewer reasoning tokens; without the parameter
+  the model reasons adaptively, with an even higher budget than high).
+  Previously Inkling-2-Small (primary) and
   Muse Spark (fallback) were used; GLM 5.3 replaced them after the owner
   confirmed it is fine for this use (served in-house by EnMaaS, data does not
   leave the company). Earlier notes excluded GLM and DeepSeek over origin

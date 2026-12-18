@@ -19,6 +19,9 @@ BASE_URL = "https://api.enmaas.devshift.net/v1"
 MODELS = [
     "rits/zai-org/glm-5-3",
 ]
+# None means the model decides (adaptive reasoning); "high" caps it lower
+# than the adaptive default in probes, so both are worth measuring.
+REASONING_EFFORT = "high"
 CATEGORIES = (
     "nm_regression",
     "backport_or_gate",
@@ -76,6 +79,8 @@ class Client:
                 {"role": "user", "content": user},
             ],
         }
+        if REASONING_EFFORT:
+            payload["reasoning_effort"] = REASONING_EFFORT
         headers = {"Authorization": f"Bearer {self.key}"}
         last = "no attempt"
         for delay in (0,) + RETRY_DELAYS:
