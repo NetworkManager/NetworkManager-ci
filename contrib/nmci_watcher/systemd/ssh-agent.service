@@ -1,0 +1,8 @@
+[Unit]
+Description=SSH agent for the nmci watcher bot
+
+[Service]
+ExecStart=/usr/bin/ssh-agent -D -a %t/ssh-agent.socket
+
+[Install]
+WantedBy=default.target
