@@ -286,7 +286,9 @@ def agent_loop(client: triage.Client, system: str, facts_text: str, model: str) 
     raise AnalysisError(f"no final answer after {MAX_ROUNDS} rounds")
 
 
-def analyze_test(test: str, args, want_mr: bool = False) -> dict:
+def analyze_test(
+    test: str, args, want_mr: bool = False, instruction: str = None
+) -> dict:
     """Full pipeline: evidence -> agent loop -> optional merge request."""
     key = triage.read_key(args.key_file)
     if not key:
@@ -299,6 +301,8 @@ def analyze_test(test: str, args, want_mr: bool = False) -> dict:
         + "\n\nREPORTS:\n"
         + json.dumps(evidence["occurrences"], indent=1, default=str)[:20000]
     )
+    if instruction:
+        facts_text += f"\n\nINSTRUCTION FROM THE DEVELOPER:\n{instruction}"
     client = triage.Client(key)
     client.repo = args.repo
     model = triage.MODELS[0]

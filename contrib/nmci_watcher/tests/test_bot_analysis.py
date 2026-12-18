@@ -12,19 +12,56 @@ def test_parse_commands():
         "cmd": "analyze",
         "test": "ipv6_multiple_default_routes_nexthop",
         "mr": False,
+        "instruction": None,
     }
     assert bot.parse_command(
         "analyze and do MR for both_side_NM_libreswan_cs_host4"
-    ) == {"cmd": "analyze", "test": "both_side_NM_libreswan_cs_host4", "mr": True}
+    ) == {
+        "cmd": "analyze",
+        "test": "both_side_NM_libreswan_cs_host4",
+        "mr": True,
+        "instruction": None,
+    }
     assert bot.parse_command(
         "analyze and create a merge request for `pptp_passwd_file`"
-    ) == {"cmd": "analyze", "test": "pptp_passwd_file", "mr": True}
+    ) == {
+        "cmd": "analyze",
+        "test": "pptp_passwd_file",
+        "mr": True,
+        "instruction": None,
+    }
+    assert bot.parse_command("analyze t_x focus on the DHCP part") == {
+        "cmd": "analyze",
+        "test": "t_x",
+        "mr": False,
+        "instruction": "focus on the DHCP part",
+    }
     assert bot.parse_command("`t_x` is solved") == {"cmd": "suppress", "test": "t_x"}
     assert bot.parse_command("t_x is solved") == {"cmd": "suppress", "test": "t_x"}
     assert bot.parse_command("suppress t_x") == {"cmd": "suppress", "test": "t_x"}
     assert bot.parse_command("unsuppress t_x") == {"cmd": "unsuppress", "test": "t_x"}
     assert bot.parse_command("good morning everyone") is None
     assert bot.parse_command("") is None
+
+
+def test_action_to_command():
+    assert bot.action_to_command(
+        {"action": "analyze", "test": "t_x", "want_mr": True, "instruction": "look"}
+    ) == {"cmd": "analyze", "test": "t_x", "mr": True, "instruction": "look"}
+    assert bot.action_to_command({"action": "suppress", "test": "t_x"}) == {
+        "cmd": "suppress",
+        "test": "t_x",
+    }
+    assert bot.action_to_command({"action": "unsuppress", "test": "t_x"}) == {
+        "cmd": "unsuppress",
+        "test": "t_x",
+    }
+    assert bot.action_to_command({"action": "list"}) == {"cmd": "list"}
+    assert bot.action_to_command({"action": "answer", "reply": "hi"}) == {
+        "cmd": "answer",
+        "reply": "hi",
+    }
+    assert bot.action_to_command({"action": "nonsense"}) is None
 
 
 def test_run_tool_allows_git_reads_and_blocks_the_rest(tmp_path):

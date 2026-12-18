@@ -44,7 +44,7 @@ RE_SUPPRESS = re.compile(r"^(?:suppress\s+)?[`]?([\w.]+)[`]?\s+is\s+solved", re.
 RE_UNSUPPRESS = re.compile(r"^unsuppress\s+[`]?([\w.]+)[`]?", re.I)
 RE_SUPPRESS_CMD = re.compile(r"^suppress\s+[`]?([\w.]+)[`]?", re.I)
 RE_ANALYZE = re.compile(
-    r"^analyze\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?",
+    r"^analyze\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?\s*(.*)",
     re.I,
 )
 
@@ -107,6 +107,7 @@ def parse_command(text: str) -> Optional[dict]:
             "mr": bool(
                 re.search(r"\b(do|make|create|open)\b.*\b(MR|merge)", text, re.I)
             ),
+            "instruction": m.group(2).strip() or None,
         }
     m = RE_SUPPRESS.match(text)
     if m:
@@ -156,7 +157,7 @@ def status_text(source: str, state_dir: str, verify_tls: bool = False) -> str:
     return "\n".join(lines)
 
 
-HELP_TEXT = """Commands:
+HELP_TEXT = """Commands (or just ask in plain words, a router figures it out):
 • `analyze <test>` — deep analysis of a failing test
 • `analyze and do MR for <test>` — analysis + draft merge request when a fix is found
 • `<test> is solved` / `suppress <test>` — hide the finding (returns after 3 failing builds in a row)
@@ -164,6 +165,94 @@ HELP_TEXT = """Commands:
 • `list` / `status` — current findings
 • `help`
 The daily run at 07:30 posts news automatically."""
+
+ROUTER_PROMPT_FILE = os.path.join(os.path.dirname(__file__), "prompts", "bot.md")
+
+
+def findings_summary_for_router(args) -> Optional[str]:
+    """Compact findings + suppressed list as context for the router."""
+    try:
+        statuses = collect.collect(collect.Source(args.source, args.verify_tls))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("cannot collect for the router: %s", exc)
+        return None
+    st = state_mod.State(os.path.join(args.state_dir, "state.json"))
+    detection = detect.detect(statuses, st.seen, st.suppressed)
+    lines = []
+    for f in detection.findings:
+        verdict = st.get_notified(f.test) or {}
+        cat = verdict.get("category")
+        verdict_text = (
+            f"{cat} ({verdict.get('confidence')})" if cat else "not classified"
+        )
+        now = "failing" if f.currently_failing else "recurring"
+        projects = ", ".join(sorted({r.project_name for r in f.records}))
+        streak = (
+            f"streak {f.max_streak}"
+            if f.currently_failing
+            else (
+                f"failed {f.primary.fails_in_window} of last {f.primary.window_builds} builds"
+            )
+        )
+        lines.append(
+            f"- {f.test} ({projects}): {now}, {streak}, verdict {verdict_text}"
+        )
+    if detection.suppressed_hidden:
+        lines.append(
+            "Suppressed (hidden by the owner): "
+            + ", ".join(detection.suppressed_hidden)
+        )
+    return "\n".join(lines) or "(nothing failing and nothing recurring right now)"
+
+
+def route_message(text: str, args) -> Optional[dict]:
+    """Let the model turn a free-form message into one action."""
+    import triage
+
+    key = triage.read_key(args.key_file)
+    if not key:
+        return None
+    context = findings_summary_for_router(args)
+    if context is None:
+        return None
+    with open(ROUTER_PROMPT_FILE, encoding="utf-8") as f:
+        system = f.read()
+    user = f"CURRENT FINDINGS:\n{context}\n\nUSER MESSAGE:\n{text}"
+    client = triage.Client(key)
+    try:
+        answer = client.chat(triage.MODELS[0], system, user)
+    except triage.ModelError as exc:
+        log.warning("router call failed: %s", exc)
+        return None
+    start = answer.find("{")
+    if start == -1:
+        return None
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(answer[start:])
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def action_to_command(action: dict) -> Optional[dict]:
+    """Translate the router action into the same shape parse_command returns."""
+    kind = action.get("action")
+    if kind == "analyze":
+        return {
+            "cmd": "analyze",
+            "test": action.get("test", ""),
+            "mr": bool(action.get("want_mr")),
+            "instruction": action.get("instruction") or None,
+        }
+    if kind == "suppress":
+        return {"cmd": "suppress", "test": action.get("test", "")}
+    if kind == "unsuppress":
+        return {"cmd": "unsuppress", "test": action.get("test", "")}
+    if kind == "list":
+        return {"cmd": "list"}
+    if kind == "answer":
+        return {"cmd": "answer", "reply": action.get("reply", "")}
+    return None
 
 
 def execute(cmd: dict, args, webhook: str, reply) -> None:
@@ -195,7 +284,9 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
 
         reply(f"Analyzing `{cmd['test']}`, this takes a few minutes…")
         try:
-            result = analysis.analyze_test(cmd["test"], args, want_mr=cmd["mr"])
+            result = analysis.analyze_test(
+                cmd["test"], args, want_mr=cmd["mr"], instruction=cmd.get("instruction")
+            )
         except Exception as exc:  # noqa: BLE001 - report everything to the channel
             log.exception("analysis failed")
             reply(f"Analysis of `{cmd['test']}` failed: `{type(exc).__name__}: {exc}`")
@@ -203,6 +294,8 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
         reply(analysis.format_result(result))
         if result.get("mr_url"):
             reply(f"Draft merge request: {result['mr_url']}")
+    elif cmd["cmd"] == "answer":
+        reply(cmd.get("reply") or "I did not understand that.")
 
 
 def load_last_ts(path: str) -> str:
@@ -250,7 +343,13 @@ def run_bot(args) -> None:
                 continue
             cmd = parse_command(msg.get("text", ""))
             if not cmd:
-                continue
+                # not a known command: let the model route the free-form message
+                action = route_message(msg.get("text", ""), args)
+                cmd = action_to_command(action) if action else None
+                if cmd is None:
+                    log.info("no action for message: %s", msg.get("text"))
+                    continue
+                log.info("router action: %s", cmd)
             log.info("command from %s: %s", msg.get("user"), msg.get("text"))
 
             def reply(text: str) -> None:
