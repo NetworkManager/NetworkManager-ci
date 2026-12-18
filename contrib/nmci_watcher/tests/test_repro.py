@@ -123,7 +123,7 @@ def test_tf_status_parses_state_host_and_stage(monkeypatch):
 
     body = {
         "state": "running",
-        "environments_provisioned": [{"guests": [{"hostname": "10.30.84.44"}]}],
+        "environments_provisioned": [{"guests": [{"hostname": "192.0.2.44"}]}],
         "run": {"stages": {"pipeline": [{"stage": "testing", "status": "running"}]}},
         "notes": [],
     }
@@ -135,7 +135,7 @@ def test_tf_status_parses_state_host_and_stage(monkeypatch):
     monkeypatch.setattr(requests_lib, "get", fake_get)
     status = repro.tf_status("token", "abc")
     assert status["state"] == "running"
-    assert status["host"] == "10.30.84.44"
+    assert status["host"] == "192.0.2.44"
     assert status["stage"] == "pipeline/testing"
 
 
