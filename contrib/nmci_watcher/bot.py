@@ -790,7 +790,7 @@ def poll_threads(slack, threads, bot_id, args, webhook) -> None:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--source", default=os.path.expanduser("~/public_html/nm_ci_stats"))
-    p.add_argument("--state-dir", default=os.path.expanduser("~/.nmci-watch"))
+    p.add_argument("--state-dir", default=os.path.expanduser("~/nmci-watch"))
     p.add_argument("--channel", help="Slack channel id (C...) to poll")
     p.add_argument(
         "--repo",
