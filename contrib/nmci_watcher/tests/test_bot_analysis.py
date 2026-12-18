@@ -183,6 +183,40 @@ def test_agent_loop_rejects_unknown_tool(tmp_path):
     assert "unknown tool" in client.received[1]
 
 
+def test_agent_loop_forces_an_answer_when_out_of_rounds(monkeypatch, tmp_path):
+    monkeypatch.setattr(analysis, "MAX_ROUNDS", 1)
+    answers = [
+        '{"tool": "git", "argv": ["git", "log"]}',
+        '{"root_cause": "forced", "category": "unknown", "confidence": "low", '
+        '"summary": "s", "evidence": [], "proposed_fix": null, "next_step": "n"}',
+    ]
+    client = FakeChat(answers, str(tmp_path))
+    result = analysis.agent_loop(client, "sys", "facts", "m")
+    assert result["root_cause"] == "forced"
+    # the last call told the model to stop investigating
+    assert "used all your rounds" in client.received[1]
+    assert "TOOL OUTPUT:" in client.received[1]
+
+
+def test_compact_messages_keeps_only_recent_outputs_full():
+    messages = [{"role": "user", "content": "FACTS: x"}]
+    for i in range(12):
+        messages.append(
+            {
+                "role": "user",
+                "content": f"TOOL OUTPUT:\n{'x' * 900} {i}\n\nContinue investigating.",
+            }
+        )
+    out = analysis.compact_messages(messages)
+    tool_msgs = [m for m in out if m["content"].startswith("TOOL OUTPUT:")]
+    full = [m for m in tool_msgs if "truncated" not in m["content"]]
+    trimmed = [m for m in tool_msgs if "truncated" in m["content"]]
+    assert len(full) == analysis.FULL_TOOL_OUTPUTS
+    assert len(trimmed) == 12 - analysis.FULL_TOOL_OUTPUTS
+    assert all(len(m["content"]) < 600 for m in trimmed)
+    assert out[0]["content"] == "FACTS: x"
+
+
 def test_apply_edit():
     content = "one\ntwo\nthree\n"
     assert gitlab_mr.apply_edit(content, "two", "TWO") == "one\nTWO\nthree\n"

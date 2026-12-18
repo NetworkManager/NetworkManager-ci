@@ -23,7 +23,9 @@ import report_fetch
 import testinfo
 import triage
 
-MAX_ROUNDS = 12
+MAX_ROUNDS = 100
+WRAP_UP_FROM = 80
+FULL_TOOL_OUTPUTS = 8
 TOOL_TIMEOUT = 30
 TOOL_OUTPUT_LIMIT = 6000
 GIT_COMMANDS = ("log", "show", "blame", "diff", "grep", "ls-files")
@@ -215,6 +217,25 @@ def analysis_prompt() -> str:
         return f.read()
 
 
+def compact_messages(messages: List[dict]) -> List[dict]:
+    """Keep only the last few tool outputs in full, trim the older ones.
+
+    Without this a long investigation would grow past the model context.
+    """
+    tool_idx = [
+        i for i, m in enumerate(messages) if m["content"].startswith("TOOL OUTPUT:")
+    ]
+    out = list(messages)
+    for i in tool_idx[:-FULL_TOOL_OUTPUTS]:
+        content = out[i]["content"]
+        if len(content) > 400:
+            out[i] = {
+                "role": "user",
+                "content": content[:400] + "\n(older tool output truncated)",
+            }
+    return out
+
+
 def agent_loop(
     client: triage.Client, system: str, facts_text: str, model: str, progress=None
 ) -> dict:
@@ -227,8 +248,16 @@ def agent_loop(
         {"role": "user", "content": facts_text},
     ]
     for round_no in range(MAX_ROUNDS):
+        prefix = ""
+        if round_no >= WRAP_UP_FROM:
+            prefix = (
+                f"INVESTIGATION BUDGET: {MAX_ROUNDS - round_no} rounds left. "
+                "Wrap up and give the final JSON answer now.\n\n"
+            )
         text = client.chat(
-            model, system="", user="\n\n".join(m["content"] for m in messages)
+            model,
+            system="",
+            user=prefix + "\n\n".join(m["content"] for m in compact_messages(messages)),
         )
         answer = parse_json_block(text)
         if answer is None:
@@ -303,6 +332,23 @@ def agent_loop(
                 "content": "The final answer must contain root_cause. Continue investigating with tools, then answer with the JSON object.",
             }
         )
+    # all rounds used: force a final answer without any tool call, so the
+    # investigation is not lost
+    forced = (
+        "You have used all your rounds. Answer NOW with the final JSON object "
+        "only, no tool calls: root_cause, category, confidence, summary, "
+        "evidence, proposed_fix (may be null), next_step."
+    )
+    text = client.chat(
+        model,
+        system="",
+        user="\n\n".join(m["content"] for m in compact_messages(messages))
+        + "\n\n"
+        + forced,
+    )
+    answer = parse_json_block(text)
+    if answer and "root_cause" in answer:
+        return answer
     raise AnalysisError(f"no final answer after {MAX_ROUNDS} rounds")
 
 
