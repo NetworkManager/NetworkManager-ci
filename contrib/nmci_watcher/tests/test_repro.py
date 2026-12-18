@@ -1,6 +1,36 @@
 import json
 
+import bot
 import repro
+
+
+def bot_action(action):
+    return bot.action_to_command(action)
+
+
+def test_thread_decision(tmp_path, monkeypatch):
+    import state
+
+    st = state.State(str(tmp_path / "state.json"))
+    st.keep_reserved("t_x", {"host": "192.0.2.44", "request_id": "abc"})
+    st.save()
+    args = type("Args", (), {"state_dir": str(tmp_path)})()
+
+    assert bot.thread_decision("yes", "t_x", args) == {
+        "cmd": "analyze",
+        "test": "t_x",
+        "mr": False,
+        "instruction": None,
+    }
+    assert bot.thread_decision("go ahead!", "t_x", args)["cmd"] == "analyze"
+    assert bot.thread_decision("nope", "t_x", args) == {
+        "cmd": "release",
+        "test": "t_x",
+    }
+    assert bot.thread_decision("ne", "t_x", args) == {"cmd": "release", "test": "t_x"}
+    # no machine reserved -> no shortcut
+    assert bot.thread_decision("yes", "t_other", args) is None
+    assert bot.thread_decision("what is this", "t_x", args) is None
 
 
 def test_action_to_command_release():
@@ -21,12 +51,6 @@ def test_action_to_command_repro():
         "test": "t_x",
         "mr": True,
     }
-
-
-def bot_action(action):
-    import bot
-
-    return bot.action_to_command(action)
 
 
 def test_job_params_from_beaker_xml(monkeypatch):

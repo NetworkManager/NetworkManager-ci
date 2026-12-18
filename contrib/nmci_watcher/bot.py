@@ -47,6 +47,15 @@ RE_ANALYZE = re.compile(
     r"^analyze\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?\s*(.*)",
     re.I,
 )
+RE_YES = re.compile(
+    r"^(?:yes|y|yeah|sure|ok|okay|go|go ahead|please|do it|debug it|dig in|"
+    r"analyze|jo|jasn[ěe]|ano|pros[íi]m|poj[ďd]me|analyzuj)[\s.!]*$",
+    re.I,
+)
+RE_NO = re.compile(
+    r"^(?:no|n|nope|nah|release|free it|done|not now|ne|nech|uvol[ňn]|hotovo)[\s.!]*$",
+    re.I,
+)
 RE_RELEASE = re.compile(r"^release\s+[`]?([\w.]+)[`]?", re.I)
 RE_REPRO = re.compile(
     r"^repro(?:duce)?\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?",
@@ -503,6 +512,20 @@ def run_bot(args) -> None:
         time.sleep(POLL_SECONDS)
 
 
+def thread_decision(text: str, test: Optional[str], args) -> Optional[dict]:
+    """Short yes/no answers in a thread with a reserved machine."""
+    if not test:
+        return None
+    st = state_mod.State(os.path.join(args.state_dir, "state.json"))
+    if not st.get_reserved(test):
+        return None
+    if RE_YES.match(text.strip()):
+        return {"cmd": "analyze", "test": test, "mr": False, "instruction": None}
+    if RE_NO.match(text.strip()):
+        return {"cmd": "release", "test": test}
+    return None
+
+
 def poll_threads(slack, threads, bot_id, args, webhook) -> None:
     """Read new replies in known threads and run them as commands.
 
@@ -525,21 +548,33 @@ def poll_threads(slack, threads, bot_id, args, webhook) -> None:
             if msg["ts"] == parent_ts:
                 continue
             text = msg.get("text", "")
-            context = (
-                f"(a reply in the thread about test `{info['test']}`) "
-                if info.get("test")
-                else ""
-            )
-            cmd = parse_command(text)
-            if not cmd:
-                action = route_message(f"{context}The developer writes: {text}", args)
-                cmd = action_to_command(action) if action else None
-                if cmd is None:
-                    log.info("no action for thread reply: %s", text)
-                    continue
-            if not cmd.get("test") and info.get("test"):
+            test = info.get("test")
+            decision = thread_decision(text, test, args)
+            if decision:
+                cmd = decision
+            else:
+                st = state_mod.State(os.path.join(args.state_dir, "state.json"))
+                reserved = bool(test and st.get_reserved(test))
+                context = f"(a reply in the thread about test `{test}`" if test else "("
+                if reserved:
+                    context += (
+                        "; a Testing Farm machine from a repro is reserved for "
+                        "this test and waits for the decision to analyze on it "
+                        "or release it"
+                    )
+                context += ") "
+                cmd = parse_command(text)
+                if not cmd:
+                    action = route_message(
+                        f"{context}The developer writes: {text}", args
+                    )
+                    cmd = action_to_command(action) if action else None
+                    if cmd is None:
+                        log.info("no action for thread reply: %s", text)
+                        continue
+            if not cmd.get("test") and test:
                 # "this" = the test of the thread
-                cmd["test"] = info["test"]
+                cmd["test"] = test
             log.info("thread command in %s: %s", parent_ts, text)
 
             def reply(text: str, ts=parent_ts) -> None:
