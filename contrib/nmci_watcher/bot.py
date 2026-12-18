@@ -125,9 +125,12 @@ class Slack:
         return body.get("messages", [])
 
 
+RE_MENTION = re.compile(r"^(?:<@[A-Z0-9]+>\s*)+")
+
+
 def parse_command(text: str) -> Optional[dict]:
     """Return the command in a message, or None when it is not a command."""
-    text = text.strip()
+    text = RE_MENTION.sub("", text.strip())
     low = text.lower()
     if low in ("help", "?"):
         return {"cmd": "help"}
@@ -359,6 +362,8 @@ def _repro_summary(result: dict) -> str:
 def action_to_command(action: dict) -> Optional[dict]:
     """Translate the router action into the same shape parse_command returns."""
     kind = action.get("action")
+    if kind == "stop":
+        return {"cmd": "stop"}
     if kind == "mr":
         return {"cmd": "mr", "test": action.get("test", "")}
     if kind == "release":
@@ -746,6 +751,7 @@ def poll_threads(slack, threads, bot_id, args, webhook) -> None:
             if msg["ts"] == parent_ts:
                 continue
             text = msg.get("text", "")
+            text = RE_MENTION.sub("", text.strip())
             test = info.get("test")
             decision = thread_decision(text, test, args)
             if decision:

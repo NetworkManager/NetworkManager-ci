@@ -224,6 +224,13 @@ def test_agent_loop_rejects_unknown_tool(tmp_path):
 def test_stop_command_parsing():
     assert bot.parse_command("stop") == {"cmd": "stop"}
     assert bot.parse_command("stop.") == {"cmd": "stop"}
+    assert bot.parse_command("<@U0CTFGFTWH5> stop") == {"cmd": "stop"}
+    assert bot.parse_command("<@U0CTFGFTWH5> repro this") == {
+        "cmd": "repro",
+        "test": None,
+        "mr": False,
+        "again": False,
+    }
     assert bot.parse_command("stopping everything") is None
 
 
