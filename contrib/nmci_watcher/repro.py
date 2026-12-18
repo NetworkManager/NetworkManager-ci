@@ -215,9 +215,38 @@ def tf_status(token: str, request_id: str) -> Dict[str, str]:
 
 
 def tf_cancel(token: str, request_id: str) -> None:
-    run_cmd(
-        [tf_binary(), "cancel", "--id", request_id], timeout=120, env=tf_env(token)
-    )
+    run_cmd([tf_binary(), "cancel", "--id", request_id], timeout=120, env=tf_env(token))
+
+
+def tf_composes(token: str) -> List[str]:
+    rc, out = run_cmd([tf_binary(), "composes"], timeout=180, env=tf_env(token))
+    if rc != 0:
+        raise ReproError(f"cannot list composes: {out.strip()[:200]}")
+    return [
+        line.strip() for line in out.splitlines() if line.strip().startswith("RHEL")
+    ]
+
+
+def resolve_compose(token: str, wanted: str) -> str:
+    """The exact compose TF has, else the newest one of the same stream.
+
+    The nightlies run on updates composes that are newer than what Testing
+    Farm offers, so e.g. RHEL-10.2-updates-20261216.1 falls back to the
+    newest RHEL-10.2-updates-* compose TF knows.
+    """
+    composes = tf_composes(token)
+    if wanted in composes:
+        return wanted
+    base = re.sub(r"-\d{8}\.\d+$", "", wanted)
+    candidates = [
+        c
+        for c in composes
+        if c.startswith(base) and "-image-mode" not in c and "-rc-" not in c
+    ]
+    candidates.sort()
+    if candidates:
+        return candidates[-1]
+    return wanted
 
 
 def ssh_run(host: str, script: str, timeout: int = SSH_TIMEOUT, progress=None):
@@ -302,12 +331,18 @@ def repro_test(test: str, args, progress=None) -> dict:
             f"Beaker job J:{failure['beaker_job']} — reading its compose and NM repo"
         )
     params = job_params(failure["beaker_job"])
+    compose = resolve_compose(token, params["compose"])
     if progress:
+        note = (
+            ""
+            if compose == params["compose"]
+            else f" (TF's newest of {params['compose']})"
+        )
         progress(
-            f":white_check_mark: provisioning {params['compose']} x86_64 on Testing Farm "
+            f":white_check_mark: provisioning {compose} x86_64 on Testing Farm{note} "
             "(no Kerberos, API token only; takes 10-20 min)…"
         )
-    request_id = tf_request(token, params["compose"])
+    request_id = tf_request(token, compose)
     if progress:
         progress(f":clock1: request {request_id} submitted, waiting for the machine…")
     host = None

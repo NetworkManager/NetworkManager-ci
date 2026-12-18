@@ -102,6 +102,37 @@ def test_tf_status_parses_state_and_host(monkeypatch):
     assert status["host"] == "10.30.84.44"
 
 
+def test_resolve_compose(monkeypatch):
+    monkeypatch.setattr(
+        repro,
+        "tf_composes",
+        lambda token: [
+            "RHEL-10.2-updates-20261203.0",
+            "RHEL-10.2-updates-20261212.1",
+            "RHEL-10.2-updates-20261212.1-image-mode",
+            "RHEL-10.2-rc-baseline",
+            "RHEL-10.3-20261101.2",
+        ],
+    )
+    # exact match wins
+    assert (
+        repro.resolve_compose("t", "RHEL-10.2-updates-20261212.1")
+        == "RHEL-10.2-updates-20261212.1"
+    )
+    # nightly compose newer than anything in TF -> newest same-stream one
+    assert (
+        repro.resolve_compose("t", "RHEL-10.2-updates-20261216.1")
+        == "RHEL-10.2-updates-20261212.1"
+    )
+    # plain compose falls back too
+    assert (
+        repro.resolve_compose("t", "RHEL-10.2-20261216.1")
+        == "RHEL-10.2-updates-20261212.1"
+    )
+    # nothing remotely similar -> keep the original (the API error will say it)
+    assert repro.resolve_compose("t", "RHEL-8.0-19900101.1") == "RHEL-8.0-19900101.1"
+
+
 def test_read_token_from_file(tmp_path, monkeypatch):
     monkeypatch.delenv("TESTING_FARM_API_TOKEN", raising=False)
     path = tmp_path / "token"
