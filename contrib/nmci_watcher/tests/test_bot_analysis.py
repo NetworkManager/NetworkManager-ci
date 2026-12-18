@@ -36,8 +36,26 @@ def test_parse_commands():
         "mr": False,
         "instruction": "focus on the DHCP part",
     }
-    assert bot.parse_command("repro t_x") == {"cmd": "repro", "test": "t_x"}
-    assert bot.parse_command("reproduce ipv6_x") == {"cmd": "repro", "test": "ipv6_x"}
+    assert bot.parse_command("repro t_x") == {
+        "cmd": "repro",
+        "test": "t_x",
+        "mr": False,
+    }
+    assert bot.parse_command("reproduce ipv6_x") == {
+        "cmd": "repro",
+        "test": "ipv6_x",
+        "mr": False,
+    }
+    assert bot.parse_command("repro this") == {
+        "cmd": "repro",
+        "test": None,
+        "mr": False,
+    }
+    assert bot.parse_command("repro and do MR for t_x") == {
+        "cmd": "repro",
+        "test": "t_x",
+        "mr": True,
+    }
     assert bot.parse_command("`t_x` is solved") == {"cmd": "suppress", "test": "t_x"}
     assert bot.parse_command("t_x is solved") == {"cmd": "suppress", "test": "t_x"}
     assert bot.parse_command("suppress t_x") == {"cmd": "suppress", "test": "t_x"}

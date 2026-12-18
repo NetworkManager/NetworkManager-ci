@@ -7,6 +7,12 @@ def test_action_to_command_repro():
     assert bot_action({"action": "repro", "test": "t_x"}) == {
         "cmd": "repro",
         "test": "t_x",
+        "mr": False,
+    }
+    assert bot_action({"action": "repro", "test": "t_x", "want_mr": True}) == {
+        "cmd": "repro",
+        "test": "t_x",
+        "mr": True,
     }
 
 

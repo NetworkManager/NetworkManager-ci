@@ -47,7 +47,10 @@ RE_ANALYZE = re.compile(
     r"^analyze\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?\s*(.*)",
     re.I,
 )
-RE_REPRO = re.compile(r"^repro(?:duce)?\s+[`]?([\w.]+)[`]?", re.I)
+RE_REPRO = re.compile(
+    r"^repro(?:duce)?\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?",
+    re.I,
+)
 
 
 def read_secret(env: str, path: str) -> Optional[str]:
@@ -128,7 +131,13 @@ def parse_command(text: str) -> Optional[dict]:
     m = RE_REPRO.match(text)
     if m:
         test = None if m.group(1).lower() == "this" else m.group(1)
-        return {"cmd": "repro", "test": test}
+        return {
+            "cmd": "repro",
+            "test": test,
+            "mr": bool(
+                re.search(r"\b(do|make|create|open)\b.*\b(MR|merge)", text, re.I)
+            ),
+        }
     m = RE_UNSUPPRESS.match(text)
     if m:
         return {"cmd": "unsuppress", "test": m.group(1)}
@@ -265,15 +274,29 @@ def _repro_summary(result: dict) -> str:
             f"{result['attempts']} attempts on {result['host']} "
             f"({result['compose']})."
         )
-    tail = "\n".join(result["output_tail"].splitlines()[-8:])
-    return head + "\nLast output:\n```" + tail + "```"
+    parts = [head]
+    investigation = result.get("investigation")
+    if investigation:
+        import analysis
+
+        parts.append(analysis.format_result(investigation))
+        if investigation.get("mr_url"):
+            parts.append(f"Draft merge request: {investigation['mr_url']}")
+    else:
+        tail = "\n".join(result["output_tail"].splitlines()[-8:])
+        parts.append("Last output:\n```" + tail + "```")
+    return "\n".join(parts)
 
 
 def action_to_command(action: dict) -> Optional[dict]:
     """Translate the router action into the same shape parse_command returns."""
     kind = action.get("action")
     if kind == "repro":
-        return {"cmd": "repro", "test": action.get("test", "")}
+        return {
+            "cmd": "repro",
+            "test": action.get("test", ""),
+            "mr": bool(action.get("want_mr")),
+        }
     if kind == "analyze":
         return {
             "cmd": "analyze",
@@ -348,7 +371,10 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
         )
         try:
             result = repro.repro_test(
-                cmd["test"], args, progress=lambda text: reply(text)
+                cmd["test"],
+                args,
+                want_mr=cmd.get("mr"),
+                progress=lambda text: reply(text),
             )
         except Exception as exc:  # noqa: BLE001
             log.exception("repro failed")

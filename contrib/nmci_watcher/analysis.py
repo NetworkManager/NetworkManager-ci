@@ -304,8 +304,15 @@ def agent_loop(
                 shown = (
                     f"read {path} lines {answer.get('from', 1)}-{answer.get('to', 200)}"
                 )
+            elif tool == "ssh" and ssh_host:
+                command = answer.get("command", "")
+                output = ssh_tool_run(ssh_host, command)
+                shown = f"ssh: {str(command)[:120]}"
+            elif tool == "ssh":
+                output = "ERROR: no ssh machine is available in this analysis"
+                shown = str(tool)
             else:
-                output = f"ERROR: unknown tool {tool!r}, use git or read"
+                output = f"ERROR: unknown tool {tool!r}, use git, read or ssh"
                 shown = str(tool)
             if progress:
                 out_lines = output.splitlines()

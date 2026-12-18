@@ -474,6 +474,10 @@ def repro_test(test: str, args, progress=None) -> dict:
                 else f":rotating_light: REPRODUCED after {attempts} passing attempt(s)"
             )
             progress(f"{verdict} on {host}")
+        if result["reproduced"]:
+            result["investigation"] = investigate_on_machine(
+                test, host, args, result, progress=progress, want_mr=want_mr
+            )
         return result
     finally:
         tf_cancel(token, request_id)
@@ -485,3 +489,58 @@ def _make_source(args):
     import collect
 
     return collect.Source(args.source, args.verify_tls)
+
+
+INVESTIGATION_PROMPT_FILE = os.path.join(
+    os.path.dirname(__file__), "prompts", "repro.md"
+)
+
+
+def investigate_on_machine(
+    test: str, host: str, args, result: dict, progress=None, want_mr: bool = False
+) -> dict:
+    """Agent loop on the live machine after the failure was reproduced."""
+    import analysis
+    import triage
+
+    key = triage.read_key(args.key_file)
+    if not key:
+        raise ReproError("no EnMaaS key found")
+    if progress:
+        progress(
+            f":microscope: the failure is live on `{host}` — investigating "
+            "on the machine (journal, routes, NM state)…"
+        )
+    nm_version = ""
+    m = re.search(r"NetworkManager-[0-9][^\s]*", result.get("output_tail", ""))
+    if m:
+        nm_version = m.group(0)
+    facts = [
+        f"- test: {test}",
+        f"- project: {result['project']}, build #{result['build']}",
+        f"- compose: {result['compose']}",
+        f"- the test loop failed after {result['attempts']} passing attempt(s)",
+        f"- NetworkManager on the machine: {nm_version or 'unknown'}",
+        "- the test ran from /root/NetworkManager-ci with ./test_run.sh",
+        "- the machine is disposable and reserved for this investigation",
+    ]
+    facts_text = "FACTS:\n" + "\n".join(facts)
+    client = triage.Client(key)
+    client.repo = args.repo
+    with open(INVESTIGATION_PROMPT_FILE, encoding="utf-8") as f:
+        system = f.read()
+    answer = analysis.agent_loop(
+        client,
+        system,
+        facts_text,
+        triage.MODELS[0],
+        progress=lambda n, text: progress(text) if progress else None,
+        ssh_host=host,
+    )
+    answer["test"] = test
+    if want_mr and answer.get("proposed_fix"):
+        try:
+            answer["mr_url"] = analysis.create_merge_request(test, answer, args)
+        except Exception as exc:  # noqa: BLE001
+            answer["mr_error"] = f"{type(exc).__name__}: {exc}"
+    return answer
