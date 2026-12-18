@@ -144,6 +144,20 @@ def job_params(beaker_job_id: str) -> Dict[str, str]:
     return params
 
 
+def tf_binary() -> str:
+    """The newest testing-farm CLI available (tools ships an old one)."""
+    import shutil
+
+    for candidate in (
+        os.path.expanduser("~/nmci-watch/tf-venv/bin/testing-farm"),
+        os.path.expanduser("~/.local/bin/testing-farm"),
+        shutil.which("testing-farm") or "/usr/bin/testing-farm",
+    ):
+        if candidate and os.path.exists(candidate):
+            return candidate
+    return "testing-farm"
+
+
 def tf_env(token: str) -> Dict[str, str]:
     return {"TESTING_FARM_API_TOKEN": token}
 
@@ -151,7 +165,7 @@ def tf_env(token: str) -> Dict[str, str]:
 def tf_request(token: str, compose: str, arch: str = "x86_64") -> str:
     pub_key = os.path.expanduser("~/.ssh/id_rsa.pub")
     argv = [
-        "testing-farm",
+        tf_binary(),
         "request",
         "--git-url",
         TF_GIT_URL,
@@ -176,7 +190,7 @@ def tf_request(token: str, compose: str, arch: str = "x86_64") -> str:
 
 def tf_status(token: str, request_id: str) -> Dict[str, str]:
     rc, out = run_cmd(
-        ["testing-farm", "request", "status", "--id", request_id],
+        [tf_binary(), "request", "status", "--id", request_id],
         timeout=120,
         env=tf_env(token),
     )
@@ -202,7 +216,7 @@ def tf_status(token: str, request_id: str) -> Dict[str, str]:
 
 def tf_cancel(token: str, request_id: str) -> None:
     run_cmd(
-        ["testing-farm", "cancel", "--id", request_id], timeout=120, env=tf_env(token)
+        [tf_binary(), "cancel", "--id", request_id], timeout=120, env=tf_env(token)
     )
 
 

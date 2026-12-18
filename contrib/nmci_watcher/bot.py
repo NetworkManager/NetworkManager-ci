@@ -441,6 +441,9 @@ def poll_threads(slack, threads, bot_id, args, webhook) -> None:
             log.warning("replies of %s failed: %s", parent_ts, exc)
             continue
         for msg in sorted(replies, key=lambda m: m["ts"]):
+            # conversations.replies returns the 'oldest' message itself too
+            if msg["ts"] <= info.get("last"):
+                continue
             info["last"] = msg["ts"]
             if msg.get("user") == bot_id or msg.get("bot_id"):
                 continue
