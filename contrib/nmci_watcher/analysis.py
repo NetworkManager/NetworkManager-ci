@@ -443,3 +443,20 @@ def create_merge_request(test: str, result: dict, args) -> str:
         description=format_result(result),
         repo=args.repo,
     )
+
+
+def make_mr_from_last_analysis(test: str, args) -> str:
+    """Turn the fix proposed by the last stored analysis into a draft MR."""
+    import state as state_mod
+
+    st = state_mod.State(os.path.join(args.state_dir, "state.json"))
+    result = st.get_analysis(test)
+    if not result or not result.get("proposed_fix"):
+        raise AnalysisError(
+            f"no stored analysis with a proposed fix for `{test}` — run "
+            f"`analyze {test}` first"
+        )
+    url = create_merge_request(test, result, args)
+    st.clear_analysis(test)
+    st.save()
+    return url

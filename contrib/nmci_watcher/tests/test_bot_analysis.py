@@ -36,6 +36,12 @@ def test_parse_commands():
         "mr": False,
         "instruction": "focus on the DHCP part",
     }
+    assert bot.parse_command("make MR this") == {"cmd": "mr", "test": None}
+    assert bot.parse_command("make MR for t_x") == {"cmd": "mr", "test": "t_x"}
+    assert bot.parse_command("open a merge request for t_x") == {
+        "cmd": "mr",
+        "test": "t_x",
+    }
     assert bot.parse_command("release this") == {"cmd": "release", "test": None}
     assert bot.parse_command("release t_x") == {"cmd": "release", "test": "t_x"}
     assert bot.parse_command("repro t_x") == {

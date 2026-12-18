@@ -33,6 +33,61 @@ def test_thread_decision(tmp_path, monkeypatch):
     assert bot.thread_decision("what is this", "t_x", args) is None
 
 
+def test_action_to_command_mr():
+    assert bot_action({"action": "mr", "test": "t_x"}) == {"cmd": "mr", "test": "t_x"}
+
+
+def test_thread_decision_prefers_the_mr_offer(tmp_path):
+    import state
+
+    st = state.State(str(tmp_path / "state.json"))
+    st.keep_analysis(
+        "t_x",
+        {"proposed_fix": {"file": "f", "old_text": "a", "new_text": "b"}},
+    )
+    st.keep_reserved("t_x", {"host": "192.0.2.44", "request_id": "abc"})
+    st.save()
+    args = type("Args", (), {"state_dir": str(tmp_path)})()
+    # a fix is waiting: yes means make the MR, not analyze
+    assert bot.thread_decision("yes", "t_x", args) == {"cmd": "mr", "test": "t_x"}
+    # 'no' is not a release here either (the machine message still names it)
+    assert bot.thread_decision("what is this", "t_x", args) is None
+
+
+def test_make_mr_from_last_analysis(tmp_path, monkeypatch):
+    import state
+
+    st = state.State(str(tmp_path / "state.json"))
+    st.keep_analysis(
+        "t_x",
+        {
+            "proposed_fix": {"file": "f", "old_text": "a", "new_text": "b"},
+            "summary": "fix it",
+            "root_cause": "bad gate",
+            "category": "backport_or_gate",
+            "confidence": "medium",
+            "evidence": [],
+            "next_step": "review",
+        },
+    )
+    st.save()
+    args = type("Args", (), {"state_dir": str(tmp_path), "repo": "/tmp/repo"})
+
+    import analysis as analysis_mod
+
+    monkeypatch.setattr(
+        analysis_mod, "create_merge_request", lambda test, result, args: "http://mr/1"
+    )
+    assert analysis_mod.make_mr_from_last_analysis("t_x", args) == "http://mr/1"
+    # the stored analysis is consumed
+    assert state.State(str(tmp_path / "state.json")).get_analysis("t_x") is None
+    try:
+        analysis_mod.make_mr_from_last_analysis("t_x", args)
+        assert False, "should raise"
+    except analysis_mod.AnalysisError:
+        pass
+
+
 def test_action_to_command_release():
     assert bot_action({"action": "release", "test": "t_x"}) == {
         "cmd": "release",

@@ -6,6 +6,7 @@ Pick exactly one action:
 - {"action": "analyze", "test": "...", "want_mr": true|false, "instruction": "..." }: run a deep analysis of the test. want_mr only when the developer clearly asks for a merge request or a fix proposal. instruction: the part of the message that says WHAT to focus on, in the developer's words (or "").
 - {"action": "repro", "test": "..."}: the developer wants the failure reproduced on a real machine (reproduce it, run it on a beaker machine, does it fail for you, verify locally, etc.).
 - {"action": "release", "test": "..."}: the developer wants to free/release the machine that a previous repro left reserved (release the machine, free the beaker, I don't need it anymore).
+- {"action": "mr", "test": "..."}: the developer wants a (draft) merge request from the analysis that was just reported (make the MR, create the MR, open a merge request, do the MR).
 - When the context says a machine from a repro is RESERVED for the test and waits for a decision: an affirmative reply (yes, go ahead, ok, do it, debug it, sure, jo, ano, analyzuj…) means {"action": "analyze", "test": ...}; a negative reply or a release wish (no, nope, release it, free it, ne, uvolni…) means {"action": "release", "test": ...}.
 - {"action": "suppress", "test": "..."}: the developer says the test is solved / can be ignored / should be removed from the list.
 - {"action": "unsuppress", "test": "..."}: the developer wants a suppressed test back.

@@ -20,6 +20,7 @@ class State:
         self.notified: Dict[str, dict] = {}
         self.suppressed: Dict[str, dict] = {}
         self.reserved: Dict[str, dict] = {}
+        self.analyses: Dict[str, dict] = {}
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
@@ -29,6 +30,7 @@ class State:
             self.notified = data.get("notified", {})
             self.suppressed = data.get("suppressed", {})
             self.reserved = data.get("reserved", {})
+            self.analyses = data.get("analyses", {})
 
     def mark_seen(self, keys: Iterable[str], now: Optional[float] = None) -> None:
         now = time.time() if now is None else now
@@ -81,6 +83,16 @@ class State:
     def clear_reserved(self, test: str) -> None:
         self.reserved.pop(test, None)
 
+    def keep_analysis(self, test: str, result: dict) -> None:
+        """Remember the last analysis that proposed a fix (for a later MR)."""
+        self.analyses[test] = dict(result, ts=time.time())
+
+    def get_analysis(self, test: str) -> Optional[dict]:
+        return self.analyses.get(test)
+
+    def clear_analysis(self, test: str) -> None:
+        self.analyses.pop(test, None)
+
     def purge(self, now: Optional[float] = None) -> None:
         now = time.time() if now is None else now
         self.seen = {
@@ -115,6 +127,7 @@ class State:
                     "notified": self.notified,
                     "suppressed": self.suppressed,
                     "reserved": self.reserved,
+                    "analyses": self.analyses,
                 },
                 f,
                 indent=1,

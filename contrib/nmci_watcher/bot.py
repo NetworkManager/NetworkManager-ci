@@ -47,6 +47,11 @@ RE_ANALYZE = re.compile(
     r"^analyze\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?\s*(.*)",
     re.I,
 )
+RE_MR = re.compile(
+    r"^(?:make|open|create|do)\s+(?:an?\s+)?(?:draft\s+)?(?:MR|merge\s+request)"
+    r"(?:\s+for)?\s+[`]?([\w.]+)[`]?",
+    re.I,
+)
 RE_YES = re.compile(
     r"^(?:yes|y|yeah|sure|ok|okay|go|go ahead|please|do it|debug it|dig in|"
     r"analyze|jo|jasn[ěe]|ano|pros[íi]m|poj[ďd]me|analyzuj)[\s.!]*$",
@@ -148,6 +153,10 @@ def parse_command(text: str) -> Optional[dict]:
                 re.search(r"\b(do|make|create|open)\b.*\b(MR|merge)", text, re.I)
             ),
         }
+    m = RE_MR.match(text)
+    if m:
+        test = None if m.group(1).lower() == "this" else m.group(1)
+        return {"cmd": "mr", "test": test}
     m = RE_RELEASE.match(text)
     if m:
         test = None if m.group(1).lower() == "this" else m.group(1)
@@ -202,6 +211,7 @@ HELP_TEXT = """Commands (or just ask in plain words, a router figures it out):
 • `analyze and do MR for <test>` — analysis + draft merge request when a fix is found
 • `repro <test>` — reproduce on a disposable Testing Farm machine (same compose + NM build as the failing nightly; the machine stays reserved when it reproduces)
 • `release <test>` — free the machine a repro left reserved
+• `make MR <test>` — draft merge request from the fix the last analysis proposed
 • `<test> is solved` / `suppress <test>` — hide the finding (returns after 3 failing builds in a row)
 • `unsuppress <test>` — show a suppressed test again
 • `list` / `status` — current findings
@@ -276,6 +286,21 @@ def route_message(text: str, args) -> Optional[dict]:
     return obj if isinstance(obj, dict) else None
 
 
+def _offer_mr(test: str, result: dict, args, reply) -> None:
+    """Store the analysis and offer a merge request for its fix."""
+    if not result.get("proposed_fix") or not test:
+        return
+    import state as state_mod
+
+    st = state_mod.State(os.path.join(args.state_dir, "state.json"))
+    st.keep_analysis(test, result)
+    st.save()
+    reply(
+        f"A fix was proposed. Say `make MR this` to open a draft merge "
+        "request with it."
+    )
+
+
 def _repro_summary(result: dict) -> str:
     if result["reproduced"]:
         count = (
@@ -313,6 +338,8 @@ def _repro_summary(result: dict) -> str:
 def action_to_command(action: dict) -> Optional[dict]:
     """Translate the router action into the same shape parse_command returns."""
     kind = action.get("action")
+    if kind == "mr":
+        return {"cmd": "mr", "test": action.get("test", "")}
     if kind == "release":
         return {"cmd": "release", "test": action.get("test", "")}
     if kind == "repro":
@@ -391,8 +418,7 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
                 )
             else:
                 reply(analysis.format_result(result))
-                if result.get("mr_url"):
-                    reply(f"Draft merge request: {result['mr_url']}")
+                _offer_mr(cmd["test"], result, args, reply)
                 return
         reply(f"Analyzing `{cmd['test']}`, this takes a few minutes…")
         try:
@@ -410,6 +436,22 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
         reply(analysis.format_result(result))
         if result.get("mr_url"):
             reply(f"Draft merge request: {result['mr_url']}")
+        else:
+            _offer_mr(cmd["test"], result, args, reply)
+    elif cmd["cmd"] == "mr":
+        import analysis
+
+        if not cmd.get("test"):
+            reply("An MR for what? Write e.g. `make MR <test>`.")
+            return
+        reply(f"Creating a draft merge request for `{cmd['test']}`…")
+        try:
+            url = analysis.make_mr_from_last_analysis(cmd["test"], args)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("mr creation failed")
+            reply(f"Merge request failed: `{type(exc).__name__}: {exc}`")
+            return
+        reply(f"Draft merge request: {url}")
     elif cmd["cmd"] == "release":
         import repro
 
@@ -513,16 +555,21 @@ def run_bot(args) -> None:
 
 
 def thread_decision(text: str, test: Optional[str], args) -> Optional[dict]:
-    """Short yes/no answers in a thread with a reserved machine."""
+    """Short yes/no answers in a thread with a pending offer."""
     if not test:
         return None
     st = state_mod.State(os.path.join(args.state_dir, "state.json"))
-    if not st.get_reserved(test):
-        return None
-    if RE_YES.match(text.strip()):
-        return {"cmd": "analyze", "test": test, "mr": False, "instruction": None}
-    if RE_NO.match(text.strip()):
-        return {"cmd": "release", "test": test}
+    analysis = st.get_analysis(test)
+    if analysis and analysis.get("proposed_fix"):
+        if RE_YES.match(text.strip()):
+            return {"cmd": "mr", "test": test}
+        if RE_NO.match(text.strip()):
+            return None
+    if st.get_reserved(test):
+        if RE_YES.match(text.strip()):
+            return {"cmd": "analyze", "test": test, "mr": False, "instruction": None}
+        if RE_NO.match(text.strip()):
+            return {"cmd": "release", "test": test}
     return None
 
 
