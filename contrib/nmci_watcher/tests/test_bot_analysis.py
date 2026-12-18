@@ -221,6 +221,31 @@ def test_agent_loop_rejects_unknown_tool(tmp_path):
     assert "unknown tool" in client.received[1]
 
 
+def test_stop_command_parsing():
+    assert bot.parse_command("stop") == {"cmd": "stop"}
+    assert bot.parse_command("stop.") == {"cmd": "stop"}
+    assert bot.parse_command("stopping everything") is None
+
+
+def test_agent_loop_stops_between_rounds(tmp_path):
+    answers = [
+        '{"root_cause": "done", "category": "unknown", "confidence": "low", '
+        '"summary": "s", "evidence": [], "proposed_fix": null, "next_step": "n"}'
+    ]
+    client = FakeChat(answers, str(tmp_path))
+    calls = []
+
+    def stop():
+        calls.append(1)
+        return len(calls) > 0  # stop immediately
+
+    try:
+        analysis.agent_loop(client, "sys", "facts", "m", stop=stop)
+        assert False, "should have stopped"
+    except analysis.Stopped as exc:
+        assert "stopped" in str(exc)
+
+
 def test_agent_loop_forces_an_answer_when_out_of_rounds(monkeypatch, tmp_path):
     monkeypatch.setattr(analysis, "MAX_ROUNDS", 1)
     answers = [

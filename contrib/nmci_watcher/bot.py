@@ -26,6 +26,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import time
 from typing import Dict, List, Optional
 
@@ -62,6 +63,7 @@ RE_NO = re.compile(
     r"^(?:no|n|nope|nah|release|free it|done|not now|ne|nech|uvol[ňn]|hotovo)[\s.!]*$",
     re.I,
 )
+RE_STOP = re.compile(r"^stop[\s.!]*$", re.I)
 RE_RELEASE = re.compile(r"^release\s+[`]?([\w.]+)[`]?", re.I)
 RE_REPRO = re.compile(
     r"^repro(?:duce)?\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?",
@@ -131,6 +133,8 @@ def parse_command(text: str) -> Optional[dict]:
         return {"cmd": "help"}
     if low in ("list", "status"):
         return {"cmd": "list"}
+    if RE_STOP.match(text.strip()):
+        return {"cmd": "stop"}
     m = RE_ANALYZE.match(text)
     if m:
         trailing = m.group(2) or ""
@@ -387,6 +391,8 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
     state_path = os.path.join(args.state_dir, "state.json")
     if cmd["cmd"] == "help":
         reply(HELP_TEXT)
+    elif cmd["cmd"] == "stop":
+        _stop_everything(args, reply)
     elif cmd["cmd"] == "list":
         reply("Fetching the current state…")
         reply(status_text(args.source, args.state_dir, args.verify_tls))
@@ -425,8 +431,15 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
             )
             try:
                 result = repro.analyze_on_reserved(
-                    cmd["test"], args, want_mr=cmd["mr"], progress=lambda t: reply(t)
+                    cmd["test"],
+                    args,
+                    want_mr=cmd["mr"],
+                    progress=lambda t: reply(t),
+                    stop=_stop_flag(),
                 )
+            except analysis.Stopped as exc:
+                reply(f":octagonal_sign: Analysis on the machine {exc}.")
+                return
             except Exception as exc:  # noqa: BLE001
                 log.exception("on-machine analysis failed")
                 reply(
@@ -461,7 +474,11 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
                 want_mr=cmd["mr"],
                 instruction=cmd.get("instruction"),
                 progress=lambda t: reply(t),
+                stop=_stop_flag(),
             )
+        except analysis.Stopped as exc:
+            reply(f":octagonal_sign: Analysis of `{cmd['test']}` {exc}.")
+            return
         except Exception as exc:  # noqa: BLE001 - report everything to the channel
             log.exception("analysis failed")
             reply(f"Analysis of `{cmd['test']}` failed: `{type(exc).__name__}: {exc}`")
@@ -525,9 +542,12 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
             result = repro.repro_test(
                 cmd["test"],
                 args,
-                want_mr=cmd.get("mr"),
                 progress=lambda text: reply(text),
+                stop=_stop_flag(),
             )
+        except repro.analysis.Stopped as exc:
+            reply(f":octagonal_sign: Repro of `{cmd['test']}` {exc}.")
+            return
         except Exception as exc:  # noqa: BLE001
             log.exception("repro failed")
             reply(f"Repro of `{cmd['test']}` failed: `{type(exc).__name__}: {exc}`")
@@ -608,13 +628,81 @@ def run_bot(args) -> None:
 
             if cmd.get("test"):
                 threads[msg["ts"]] = {"test": cmd["test"], "last": msg["ts"]}
-            execute(cmd, args, webhook, reply)
+            dispatch(cmd, args, webhook, reply)
         try:
             poll_threads(slack, threads, bot_id, args, webhook)
         except notify.NotifyError as exc:
             log.warning("thread poll failed: %s", exc)
         save_bot_state(ts_path, state)
         time.sleep(POLL_SECONDS)
+
+
+CURRENT = {"thread": None, "desc": "", "started": None, "stop": threading.Event()}
+LONG_COMMANDS = {"analyze", "repro", "mr"}
+
+
+def _busy() -> bool:
+    return bool(CURRENT["thread"] and CURRENT["thread"].is_alive())
+
+
+def _stop_flag():
+    return CURRENT["stop"].is_set
+
+
+def dispatch(cmd, args, webhook, reply) -> None:
+    """Run short commands inline, long ones in a background thread."""
+    if cmd["cmd"] in LONG_COMMANDS:
+        if _busy():
+            age = int(time.time() - (CURRENT["started"] or time.time())) // 60
+            reply(
+                f":hourglass: Busy — {CURRENT['desc']} (started {age} min ago). "
+                "Say `stop` first."
+            )
+            return
+        CURRENT["stop"].clear()
+        CURRENT["desc"] = f"`{cmd['cmd']}` {cmd.get('test') or ''}".strip()
+        CURRENT["started"] = time.time()
+
+        def run():
+            try:
+                dispatch(cmd, args, webhook, reply)
+            except Exception:  # noqa: BLE001 - the thread must never die silently
+                log.exception("job failed")
+                reply(":boom: the job failed, see the bot journal")
+            finally:
+                CURRENT["desc"] = ""
+
+        CURRENT["thread"] = threading.Thread(target=run, daemon=True)
+        CURRENT["thread"].start()
+        return
+    dispatch(cmd, args, webhook, reply)
+
+
+def _stop_everything(args, reply) -> None:
+    if _busy():
+        CURRENT["stop"].set()
+        reply(f":octagonal_sign: Stopping: {CURRENT['desc']}…")
+        return
+    # the daily watcher run is a separate service
+    import subprocess
+
+    rc, out = (
+        subprocess.run(
+            ["systemctl", "--user", "is-active", "nmci-watcher.service"],
+            capture_output=True,
+            text=True,
+        ).returncode,
+        "",
+    )
+    if rc == 0:
+        subprocess.run(
+            ["systemctl", "--user", "stop", "nmci-watcher.service"],
+            capture_output=True,
+            text=True,
+        )
+        reply(":octagonal_sign: Stopped the daily watcher run.")
+        return
+    reply("Nothing is running right now.")
 
 
 def thread_decision(text: str, test: Optional[str], args) -> Optional[dict]:
@@ -690,7 +778,7 @@ def poll_threads(slack, threads, bot_id, args, webhook) -> None:
             def reply(text: str, ts=parent_ts) -> None:
                 notify.send(webhook, text, thread_ts=ts)
 
-            execute(cmd, args, webhook, reply)
+            dispatch(cmd, args, webhook, reply)
 
 
 def main(argv=None) -> int:

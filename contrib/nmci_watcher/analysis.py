@@ -28,6 +28,12 @@ WRAP_UP_FROM = 80
 FULL_TOOL_OUTPUTS = 8
 TOOL_TIMEOUT = 30
 TOOL_OUTPUT_LIMIT = 6000
+
+
+class Stopped(Exception):
+    """The developer stopped the operation with the stop command."""
+
+
 GIT_COMMANDS = ("log", "show", "blame", "diff", "grep", "ls-files")
 GIT_FORBIDDEN = (
     "--exec",
@@ -237,17 +243,30 @@ def compact_messages(messages: List[dict]) -> List[dict]:
 
 
 def agent_loop(
-    client: triage.Client, system: str, facts_text: str, model: str, progress=None
+    client: triage.Client,
+    system: str,
+    facts_text: str,
+    model: str,
+    progress=None,
+    ssh_host: str = None,
+    stop=None,
 ) -> dict:
     """Let the model investigate with read-only tools until it answers.
 
     progress(round_no, text) is called with every step the model takes.
+    With ssh_host the model gets the ssh tool to run commands on the
+    disposable repro machine. stop() returning True aborts between
+    rounds with the Stopped exception.
     """
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": facts_text},
     ]
+    rounds_done = 0
     for round_no in range(MAX_ROUNDS):
+        if stop and stop():
+            raise Stopped(f"stopped after {rounds_done} investigation round(s)")
+        rounds_done = round_no + 1
         prefix = ""
         if round_no >= WRAP_UP_FROM:
             prefix = (
@@ -360,11 +379,17 @@ def agent_loop(
 
 
 def analyze_test(
-    test: str, args, want_mr: bool = False, instruction: str = None, progress=None
+    test: str,
+    args,
+    want_mr: bool = False,
+    instruction: str = None,
+    progress=None,
+    stop=None,
 ) -> dict:
     """Full pipeline: evidence -> agent loop -> optional merge request.
 
-    progress(text) is called with the human-visible steps.
+    progress(text) is called with the human-visible steps;
+    stop() returning True aborts between rounds with the Stopped exception.
     """
     key = triage.read_key(args.key_file)
     if not key:
@@ -398,6 +423,7 @@ def analyze_test(
         facts_text,
         model,
         progress=lambda n, text: progress(f"{text}") if progress else None,
+        stop=stop,
     )
     result["test"] = test
     result["mr_url"] = None

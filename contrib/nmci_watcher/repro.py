@@ -44,6 +44,9 @@ POLL_SECONDS = 60
 ARTIFACTS_URL = "https://artifacts.redhat.testing.farm"
 
 
+import analysis
+
+
 class ReproError(Exception):
     pass
 
@@ -311,8 +314,13 @@ def resolve_compose(token: str, wanted: str) -> str:
     return wanted
 
 
-def ssh_run(host: str, script: str, timeout: int = SSH_TIMEOUT, progress=None):
-    """Run a script on the guest as root, streaming progress lines."""
+def ssh_run(
+    host: str, script: str, timeout: int = SSH_TIMEOUT, progress=None, stop=None
+):
+    """Run a script on the guest as root, streaming progress lines.
+
+    stop() returning True kills the script mid-run (the machine stays).
+    """
     argv = [
         "ssh",
         "-o",
@@ -338,13 +346,21 @@ def ssh_run(host: str, script: str, timeout: int = SSH_TIMEOUT, progress=None):
     proc.stdin.close()
     interesting = re.compile(r"ATTEMPT|REPRO_|error:|Error|ASSERT FAILED|Traceback")
     collected = []
+    stopped = False
     for line in proc.stdout:
         collected.append(line)
         if progress and interesting.search(line):
             progress(line.strip()[:300])
+        if stop and stop():
+            stopped = True
+            proc.kill()
+            collected.append("STOPPED BY THE DEVELOPER\n")
+            break
         if len(collected) > 5000:
             collected = collected[-5000:]
     rc = proc.wait(timeout=timeout)
+    if stopped:
+        return 137, "".join(collected)
     return rc, "".join(collected)
 
 
@@ -374,12 +390,14 @@ journalctl -u NetworkManager --no-pager | tail -n 150
 """
 
 
-def repro_test(test: str, args, progress=None) -> dict:
+def repro_test(test: str, args, progress=None, stop=None) -> dict:
     """Provision a machine, run the test loop, and report.
 
     When the failure reproduces, the machine is left installed and
     reserved (with the failed state on it) and remembered in the state,
-    so `investigate` can continue on it; otherwise it is released.
+    so `analyze` can continue on it; otherwise it is released.
+    stop() returning True aborts: during provisioning the Testing Farm
+    request is cancelled, during the test loop the machine is kept.
     """
     token = read_token()
     if not token:
@@ -418,6 +436,12 @@ def repro_test(test: str, args, progress=None) -> dict:
     result = None
     try:
         while time.time() < deadline:
+            if stop and stop():
+                tf_cancel(token, request_id)
+                raise analysis.Stopped(
+                    "stopped during provisioning; the Testing Farm request "
+                    "was cancelled"
+                )
             status = tf_status(token, request_id)
             if status["state"] in ("error", "failed"):
                 raise ReproError(
@@ -459,7 +483,26 @@ def repro_test(test: str, args, progress=None) -> dict:
                 max_attempts=MAX_ATTEMPTS,
             ),
             progress=progress,
+            stop=stop,
         )
+        if "STOPPED BY THE DEVELOPER" in out:
+            result = {
+                "test": test,
+                "project": failure["project_name"],
+                "build": failure["build_id"],
+                "compose": params["compose"],
+                "host": host,
+                "request_id": request_id,
+                "attempts": None,
+                "reproduced": True,
+                "conn_note": "stopped by the developer; the machine is kept "
+                "reserved with whatever state it is in",
+                "output_tail": out[-3000:],
+            }
+            if progress:
+                progress(":octagonal_sign: stopped; the machine stays reserved")
+            _keep_machine(args, result)
+            return result
         m = re.search(r"REPRO_RESULT attempts=(\d+)", out)
         passed_attempts = len(re.findall(r"ATTEMPT \d+ passed", out))
         conn_note = None
@@ -549,7 +592,9 @@ def _keep_machine(args, result: dict) -> None:
     st.save()
 
 
-def analyze_on_reserved(test: str, args, want_mr: bool = False, progress=None) -> dict:
+def analyze_on_reserved(
+    test: str, args, want_mr: bool = False, progress=None, stop=None
+) -> dict:
     """Agent analysis on the machine a previous repro left reserved."""
     st = _state(args)
     info = st.get_reserved(test)
@@ -602,6 +647,7 @@ def analyze_on_reserved(test: str, args, want_mr: bool = False, progress=None) -
         },
         progress=progress,
         want_mr=want_mr,
+        stop=stop,
     )
     if progress:
         progress(
@@ -633,7 +679,13 @@ INVESTIGATION_PROMPT_FILE = os.path.join(
 
 
 def investigate_on_machine(
-    test: str, host: str, args, result: dict, progress=None, want_mr: bool = False
+    test: str,
+    host: str,
+    args,
+    result: dict,
+    progress=None,
+    want_mr: bool = False,
+    stop=None,
 ) -> dict:
     """Agent loop on the live machine after the failure was reproduced."""
     import analysis
@@ -672,6 +724,7 @@ def investigate_on_machine(
         triage.MODELS[0],
         progress=lambda n, text: progress(text) if progress else None,
         ssh_host=host,
+        stop=stop,
     )
     answer["test"] = test
     if want_mr and answer.get("proposed_fix"):
