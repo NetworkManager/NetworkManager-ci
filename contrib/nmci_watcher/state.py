@@ -18,6 +18,7 @@ class State:
         self.triage: Dict[str, dict] = {}
         self.excerpts: Dict[str, dict] = {}
         self.notified: Dict[str, dict] = {}
+        self.suppressed: Dict[str, dict] = {}
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
@@ -25,6 +26,7 @@ class State:
             self.triage = data.get("triage", {})
             self.excerpts = data.get("excerpts", {})
             self.notified = data.get("notified", {})
+            self.suppressed = data.get("suppressed", {})
 
     def mark_seen(self, keys: Iterable[str], now: Optional[float] = None) -> None:
         now = time.time() if now is None else now
@@ -53,6 +55,19 @@ class State:
         """Drop remembered notifications of tests that are no longer findings."""
         keep = set(keep)
         self.forget_notified(t for t in self.notified if t not in keep)
+
+    def suppress(
+        self, test: str, reason: str = "", now: Optional[float] = None
+    ) -> None:
+        """Hide a finding until it fails SUPPRESS_BREAK_STREAK builds in a row."""
+        self.suppressed[test] = {
+            "reason": reason,
+            "ts": time.time() if now is None else now,
+            "by": "manual",
+        }
+
+    def unsuppress(self, test: str) -> None:
+        self.suppressed.pop(test, None)
 
     def purge(self, now: Optional[float] = None) -> None:
         now = time.time() if now is None else now
@@ -86,6 +101,7 @@ class State:
                     "triage": self.triage,
                     "excerpts": self.excerpts,
                     "notified": self.notified,
+                    "suppressed": self.suppressed,
                 },
                 f,
                 indent=1,

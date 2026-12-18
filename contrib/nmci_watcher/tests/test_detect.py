@@ -128,6 +128,30 @@ def test_single_old_failure_passing_now_is_skipped():
     assert detect.detect([status(rec)], {}).findings == []
 
 
+def test_suppressed_finding_is_hidden_until_it_breaks_the_streak():
+    rec = record("a", "upstream", "t_annoying", streak=1, permanent=True)
+    d = detect.detect([status(rec)], {}, suppressed={"t_annoying": {"by": "manual"}})
+    assert d.findings == []
+    assert d.suppressed_hidden == ["t_annoying"]
+    # 3 failures in a row: the suppression no longer holds
+    rec = record("a", "upstream", "t_annoying", streak=3, permanent=True)
+    (finding,) = detect.detect(
+        [status(rec)], {}, suppressed={"t_annoying": {"by": "manual"}}
+    ).findings
+    assert finding.test == "t_annoying"
+
+
+def test_state_suppress_roundtrip(tmp_path):
+    st = state.State(str(tmp_path / "state.json"))
+    st.suppress("t_x", reason="fixed upstream")
+    st.save()
+    again = state.State(str(tmp_path / "state.json"))
+    assert again.suppressed["t_x"]["reason"] == "fixed upstream"
+    again.unsuppress("t_x")
+    again.save()
+    assert state.State(str(tmp_path / "state.json")).suppressed == {}
+
+
 def test_known_failure_is_not_new_and_resolved_is_reported():
     statuses = [status(record("a", "upstream", "t"))]
     seen = {"a|t": {}, "b|gone": {}}

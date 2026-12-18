@@ -181,7 +181,7 @@ def main(argv=None) -> int:
     warnings: List[str] = [
         f"{s.project.name}: {s.warning}" for s in statuses if s.warning
     ]
-    detection = detect.detect(statuses, st.seen)
+    detection = detect.detect(statuses, st.seen, st.suppressed)
     failing = sum(1 for f in detection.findings if f.currently_failing)
     recurring = len(detection.findings) - failing
     log.info(
@@ -189,6 +189,16 @@ def main(argv=None) -> int:
         failing,
         recurring,
     )
+    # a suppressed test that breaks the streak comes back as news
+    for f in detection.findings:
+        if f.test in st.suppressed and f.max_streak >= detect.SUPPRESS_BREAK_STREAK:
+            log.info(
+                "suppression of %s lifted: failing %d builds in a row",
+                f.test,
+                f.max_streak,
+            )
+            st.unsuppress(f.test)
+            st.forget_notified([f.test])
     results, errors, contexts, model_calls = analyse(args, detection, st, warnings)
     text = render.render(detection, results, errors, warnings, contexts=contexts)
     if args.stdout:
@@ -273,7 +283,9 @@ def main(argv=None) -> int:
     if notified is not None:
         for f in detection.findings:
             st.mark_notified(f.test, results.get(f.test))
-        st.prune_notified(finding_tests)
+        # suppressed tests keep their notified verdict, so lifting the
+        # suppression does not look like the test just stopped failing
+        st.prune_notified(finding_tests | set(st.suppressed))
 
     runlog.append(
         os.path.join(args.state_dir, "runs.jsonl"),

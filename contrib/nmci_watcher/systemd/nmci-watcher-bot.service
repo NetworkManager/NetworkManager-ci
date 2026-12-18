@@ -1,0 +1,10 @@
+[Unit]
+Description=NMCI watcher Slack bot (command interface)
+
+[Service]
+ExecStart=%h/nmci-watch/venv/bin/python %h/nmci-watch/repo/contrib/nmci_watcher/bot.py --repo %h/nmci-watch/features-repo
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

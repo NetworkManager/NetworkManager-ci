@@ -1,0 +1,175 @@
+import analysis
+import bot
+import gitlab_mr
+
+
+def test_parse_commands():
+    assert bot.parse_command("help") == {"cmd": "help"}
+    assert bot.parse_command("?") == {"cmd": "help"}
+    assert bot.parse_command("list") == {"cmd": "list"}
+    assert bot.parse_command("Status") == {"cmd": "list"}
+    assert bot.parse_command("analyze ipv6_multiple_default_routes_nexthop") == {
+        "cmd": "analyze",
+        "test": "ipv6_multiple_default_routes_nexthop",
+        "mr": False,
+    }
+    assert bot.parse_command(
+        "analyze and do MR for both_side_NM_libreswan_cs_host4"
+    ) == {"cmd": "analyze", "test": "both_side_NM_libreswan_cs_host4", "mr": True}
+    assert bot.parse_command(
+        "analyze and create a merge request for `pptp_passwd_file`"
+    ) == {"cmd": "analyze", "test": "pptp_passwd_file", "mr": True}
+    assert bot.parse_command("`t_x` is solved") == {"cmd": "suppress", "test": "t_x"}
+    assert bot.parse_command("t_x is solved") == {"cmd": "suppress", "test": "t_x"}
+    assert bot.parse_command("suppress t_x") == {"cmd": "suppress", "test": "t_x"}
+    assert bot.parse_command("unsuppress t_x") == {"cmd": "unsuppress", "test": "t_x"}
+    assert bot.parse_command("good morning everyone") is None
+    assert bot.parse_command("") is None
+
+
+def test_run_tool_allows_git_reads_and_blocks_the_rest(tmp_path):
+    repo = tmp_path
+    (repo / "mapper.yaml").write_text("t_x: something\n")
+    import subprocess
+
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "-qm", "x"],
+        check=True,
+        env={
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@t",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t",
+            "PATH": "/usr/bin:/bin:/usr/local/bin",
+            "HOME": str(repo),
+        },
+    )
+    out = analysis.run_tool(["git", "log", "--oneline"], str(repo))
+    assert "x" in out
+    out = analysis.run_tool(
+        ["git", "grep", "-n", "t_x", "--", "mapper.yaml"], str(repo)
+    )
+    assert "t_x" in out
+
+    for bad in (
+        ["git", "push"],
+        ["git", "commit", "-m", "x"],
+        ["git", "config", "user.name"],
+        ["git", "checkout", "main"],
+        ["sh", "-c", "echo hi"],
+        ["git", "log", "--exec=touch", "/tmp/pwned"],
+        ["git", "log", "--output=/tmp/pwned"],
+        [],
+    ):
+        try:
+            analysis.run_tool(bad, str(repo))
+            assert False, f"{bad} should be rejected"
+        except analysis.AnalysisError:
+            pass
+
+
+def test_read_file_lines_limits_and_escape(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "file.txt").write_text("a\nb\nc\nd\n")
+    out = analysis.read_file_lines("sub/file.txt", str(tmp_path), 2, 3)
+    assert "2: b" in out and "3: c" in out and "1: a" not in out
+    try:
+        analysis.read_file_lines("../outside.txt", str(tmp_path))
+        assert False, "escape should be rejected"
+    except analysis.AnalysisError:
+        pass
+    try:
+        analysis.read_file_lines("missing.txt", str(tmp_path))
+        assert False, "missing file should be rejected"
+    except analysis.AnalysisError:
+        pass
+
+
+def test_parse_json_block():
+    assert analysis.parse_json_block('blah {"a": 1} blah') == {"a": 1}
+    assert analysis.parse_json_block("no json") is None
+    assert analysis.parse_json_block("[1,2]") is None
+
+
+class FakeChat:
+    """Fake triage.Client returning queued answers."""
+
+    def __init__(self, answers, repo):
+        self.answers = list(answers)
+        self.repo = repo
+        self.received = []
+
+    def chat(self, model, system, user):
+        self.received.append(user)
+        item = self.answers.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+def test_agent_loop_uses_tools_and_finishes(tmp_path):
+    answers = [
+        '{"tool": "git", "argv": ["git", "log", "--oneline"]}',
+        '{"tool": "read", "path": "mapper.yaml", "from": 1, "to": 5}',
+        '{"root_cause": "bad gate", "category": "backport_or_gate", '
+        '"confidence": "medium", "summary": "fix the gate", "evidence": ["line"], '
+        '"proposed_fix": null, "next_step": "check"}',
+    ]
+    client = FakeChat(answers, str(tmp_path))
+    result = analysis.agent_loop(client, "sys", "facts", "m")
+    assert result["root_cause"] == "bad gate"
+    # the model saw the tool output of its first call
+    assert "TOOL OUTPUT:" in client.received[1]
+    assert len(client.received) == 3
+
+
+def test_agent_loop_rejects_unknown_tool(tmp_path):
+    answers = [
+        '{"tool": "rm", "argv": ["rm", "-rf"]}',
+        '{"root_cause": "ok", "category": "unknown", "confidence": "low", '
+        '"summary": "x", "evidence": [], "proposed_fix": null, "next_step": "x"}',
+    ]
+    client = FakeChat(answers, str(tmp_path))
+    analysis.agent_loop(client, "sys", "facts", "m")
+    assert "unknown tool" in client.received[1]
+
+
+def test_apply_edit():
+    content = "one\ntwo\nthree\n"
+    assert gitlab_mr.apply_edit(content, "two", "TWO") == "one\nTWO\nthree\n"
+    for old in ("four", "e"):
+        try:
+            gitlab_mr.apply_edit(content, old, "x")
+            assert False, f"{old!r} should fail"
+        except gitlab_mr.GitlabError:
+            pass
+
+
+def test_sanitize_branch_name():
+    name = gitlab_mr.sanitize_branch_name("both_side_NM_libreswan_cs_host4")
+    assert name.startswith("vb/watcher/both_side_NM_libreswan_cs_host4-")
+    assert "/" not in name[len("vb/watcher/") :]
+    long = "x" * 100
+    assert len(gitlab_mr.sanitize_branch_name(long)) <= len("vb/watcher/") + 60 + 9
+
+
+def test_format_result_mentions_fix_and_mr_error():
+    result = {
+        "test": "t",
+        "category": "test_bug",
+        "confidence": "medium",
+        "root_cause": "wrong expectation",
+        "evidence": ["line 1"],
+        "proposed_fix": {
+            "file": "features/x.feature",
+            "old_text": "old",
+            "new_text": "new",
+        },
+        "next_step": "review",
+        "mr_error": "no GitLab token",
+    }
+    text = analysis.format_result(result)
+    assert "features/x.feature" in text and "old" in text and "new" in text
+    assert "no GitLab token" in text

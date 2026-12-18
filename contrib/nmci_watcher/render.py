@@ -6,7 +6,7 @@ import datetime
 from typing import Dict, List, Optional
 
 from collect import KIND_CENTOS, KIND_DOWNSTREAM, KIND_UPSTREAM
-from detect import Detection, Finding
+from detect import SUPPRESS_BREAK_STREAK, Detection, Finding
 
 SECTIONS = (
     (KIND_DOWNSTREAM, "Downstream nightly (RHEL packages)"),
@@ -144,6 +144,15 @@ def render(
             out += _entry(
                 f, results.get(f.test), errors.get(f.test), contexts.get(f.test)
             )
+    if detection.suppressed_hidden:
+        out += ["## Suppressed (hidden until they fail again)", ""]
+        out += [
+            f"- `{t}` (hidden since the owner marked it solved; "
+            "it returns to the report when it fails "
+            f"{SUPPRESS_BREAK_STREAK} builds in a row)"
+            for t in detection.suppressed_hidden
+        ]
+        out.append("")
     if detection.suspects:
         out += ["## Build or infrastructure suspects", ""]
         for s in detection.suspects:

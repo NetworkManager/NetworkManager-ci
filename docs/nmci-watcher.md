@@ -83,6 +83,44 @@ State is kept in `~/nmci-watch/state.json` (failures seen before, triage cache).
 - A model answer is a hint. Low confidence and `unknown` are normal and are
   shown as such.
 
+## Slack bot (command interface)
+
+The `nmci-watcher-bot.service` daemon polls the `nmci-watcher` channel (bot
+token with the `groups:history` scope, channel id in
+`~/.config/nmci-watcher/slack-channel`) and executes commands written there.
+Replies go through the incoming webhook, so no `chat:write` scope is needed.
+One command runs at a time; `analyze` can take minutes.
+
+- `analyze <test>` — deep analysis of one test (see below)
+- `analyze and do MR for <test>` — analysis, plus a draft merge request when
+  the fix belongs in the test
+- `<test> is solved` / `suppress <test>` — hide the finding until the test
+  fails `SUPPRESS_BREAK_STREAK` (3) builds in a row again; suppressed tests
+  are listed in the report section "Suppressed"
+- `unsuppress <test>` — show it again
+- `list` / `status` — current findings with their verdicts
+- `help`
+
+## Deep analysis
+
+`analysis.py` goes beyond the one-shot triage: it is an agent loop over the
+same model with read-only tools. The model gets the error text of up to three
+recent occurrences (same error = systematic, different = flaky), the git
+history of the scenario file and the mapper entry around the first failure,
+and can run whitelisted git commands (`log`, `show`, `blame`, `diff`, `grep`,
+`ls-files`) in the NetworkManager-ci checkout and read files from it
+(`prompts/analysis.md`). Write commands are rejected, paths cannot escape the
+repository, outputs are truncated.
+
+It answers with a root cause and, when the fix belongs in the test, an exact
+edit proposal (`old_text` → `new_text` in one file). With `analyze and do MR`,
+`gitlab_mr.py` applies that edit on a new `vb/watcher/<test>-<date>` branch
+through the GitLab API (token with the `api` scope in
+`~/.config/nmci-watcher/gitlab-token`, no git credentials needed) and opens a
+**draft** merge request to `main` with the analysis as the description. The
+robot never merges. For `nm_regression` it proposes a Jira/upstream report
+instead of a test edit.
+
 ## Models (EnMaaS)
 
 Endpoint `https://api.enmaas.devshift.net/v1` (OpenAI compatible).

@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Slack bot: control the NMCI watcher from the nmci-watcher channel.
+
+Polls the channel history with the bot token (the app only has the
+``groups:history`` scope) and executes commands written by the owner.
+Replies go through the incoming webhook, so no ``chat:write`` scope is needed.
+The bot talks to the same state as the daily watcher run, but is single
+threaded: one command runs at a time, ``analyze`` can take minutes.
+
+Commands (any message in the channel, case insensitive):
+
+- ``analyze <test>`` / ``analyze and do MR for <test>``: deep analysis of one
+  test, with a draft merge request when a fix is found
+- ``<test> is solved`` or ``suppress <test>``: hide the finding until the test
+  fails three builds in a row again
+- ``unsuppress <test>``: show it again
+- ``list`` / ``status``: what is currently failing or recurring
+- ``help``
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import re
+import sys
+import time
+from typing import Dict, List, Optional
+
+import requests
+
+import collect
+import detect
+import notify
+import state as state_mod
+
+log = logging.getLogger("nmci_watcher.bot")
+API = "https://slack.com/api"
+POLL_SECONDS = 60
+
+RE_SUPPRESS = re.compile(r"^(?:suppress\s+)?[`]?([\w.]+)[`]?\s+is\s+solved", re.I)
+RE_UNSUPPRESS = re.compile(r"^unsuppress\s+[`]?([\w.]+)[`]?", re.I)
+RE_SUPPRESS_CMD = re.compile(r"^suppress\s+[`]?([\w.]+)[`]?", re.I)
+RE_ANALYZE = re.compile(
+    r"^analyze\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?",
+    re.I,
+)
+
+
+def read_secret(env: str, path: str) -> Optional[str]:
+    value = os.environ.get(env)
+    if value:
+        return value.strip()
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+class Slack:
+    def __init__(self, token: str, session: Optional[requests.Session] = None):
+        self.token = token
+        self.session = session or requests.Session()
+
+    def _get(self, method: str, **params) -> dict:
+        resp = self.session.get(
+            f"{API}/{method}",
+            headers={"Authorization": f"Bearer {self.token}"},
+            params=params,
+            timeout=30,
+        )
+        try:
+            body = resp.json()
+        except ValueError:
+            raise notify.NotifyError(f"bad JSON from slack api {method}")
+        if not body.get("ok"):
+            raise notify.NotifyError(f"slack api {method}: {body.get('error')}")
+        return body
+
+    def bot_user_id(self) -> str:
+        return self._get("auth.test")["user_id"]
+
+    def history(self, channel: str, oldest: Optional[str] = None) -> List[dict]:
+        body = self._get(
+            "conversations.history", channel=channel, oldest=oldest or "0", limit=50
+        )
+        return body.get("messages", [])
+
+
+def parse_command(text: str) -> Optional[dict]:
+    """Return the command in a message, or None when it is not a command."""
+    text = text.strip()
+    low = text.lower()
+    if low in ("help", "?"):
+        return {"cmd": "help"}
+    if low in ("list", "status"):
+        return {"cmd": "list"}
+    m = RE_ANALYZE.match(text)
+    if m:
+        return {
+            "cmd": "analyze",
+            "test": m.group(1),
+            "mr": bool(
+                re.search(r"\b(do|make|create|open)\b.*\b(MR|merge)", text, re.I)
+            ),
+        }
+    m = RE_SUPPRESS.match(text)
+    if m:
+        return {"cmd": "suppress", "test": m.group(1)}
+    m = RE_UNSUPPRESS.match(text)
+    if m:
+        return {"cmd": "unsuppress", "test": m.group(1)}
+    m = RE_SUPPRESS_CMD.match(text)
+    if m:
+        return {"cmd": "suppress", "test": m.group(1)}
+    return None
+
+
+def find_test(name: str, findings: List[detect.Finding]) -> Optional[detect.Finding]:
+    for f in findings:
+        if f.test == name:
+            return f
+    matches = [f for f in findings if name in f.test]
+    if len(matches) == 1:
+        return matches[0]
+    return None
+
+
+def status_text(source: str, state_dir: str, verify_tls: bool = False) -> str:
+    """One compact line per finding, from the cache without any model call."""
+    statuses = collect.collect(collect.Source(source, verify_tls))
+    st = state_mod.State(os.path.join(state_dir, "state.json"))
+    detection = detect.detect(statuses, st.seen, st.suppressed)
+    if not detection.findings:
+        return "Nothing failing and nothing recurring right now."
+    lines = []
+    for f in detection.findings:
+        verdict = st.get_notified(f.test) or {}
+        cat = verdict.get("category")
+        verdict_text = (
+            f"{cat} ({verdict.get('confidence')})" if cat else "not classified"
+        )
+        now = "failing" if f.currently_failing else "recurring"
+        projects = ", ".join(sorted({r.project_name for r in f.records}))
+        lines.append(f"• `{f.test}` ({projects}) — *{now}*, {verdict_text}")
+    if detection.suppressed_hidden:
+        lines.append("")
+        lines.append(
+            "Suppressed (hidden): "
+            + ", ".join(f"`{t}`" for t in detection.suppressed_hidden)
+        )
+    return "\n".join(lines)
+
+
+HELP_TEXT = """Commands:
+• `analyze <test>` — deep analysis of a failing test
+• `analyze and do MR for <test>` — analysis + draft merge request when a fix is found
+• `<test> is solved` / `suppress <test>` — hide the finding (returns after 3 failing builds in a row)
+• `unsuppress <test>` — show a suppressed test again
+• `list` / `status` — current findings
+• `help`
+The daily run at 07:30 posts news automatically."""
+
+
+def execute(cmd: dict, args, webhook: str, reply) -> None:
+    state_path = os.path.join(args.state_dir, "state.json")
+    if cmd["cmd"] == "help":
+        reply(HELP_TEXT)
+    elif cmd["cmd"] == "list":
+        reply("Fetching the current state…")
+        reply(status_text(args.source, args.state_dir, args.verify_tls))
+    elif cmd["cmd"] == "suppress":
+        st = state_mod.State(state_path)
+        st.suppress(cmd["test"], reason="marked solved in Slack")
+        st.save()
+        reply(
+            f"`{cmd['test']}` is suppressed. It disappears from the report and "
+            f"notifications, and returns when it fails "
+            f"{detect.SUPPRESS_BREAK_STREAK} builds in a row."
+        )
+    elif cmd["cmd"] == "unsuppress":
+        st = state_mod.State(state_path)
+        if cmd["test"] in st.suppressed:
+            st.unsuppress(cmd["test"])
+            st.save()
+            reply(f"`{cmd['test']}` is visible again.")
+        else:
+            reply(f"`{cmd['test']}` was not suppressed.")
+    elif cmd["cmd"] == "analyze":
+        import analysis
+
+        reply(f"Analyzing `{cmd['test']}`, this takes a few minutes…")
+        try:
+            result = analysis.analyze_test(cmd["test"], args, want_mr=cmd["mr"])
+        except Exception as exc:  # noqa: BLE001 - report everything to the channel
+            log.exception("analysis failed")
+            reply(f"Analysis of `{cmd['test']}` failed: `{type(exc).__name__}: {exc}`")
+            return
+        reply(analysis.format_result(result))
+        if result.get("mr_url"):
+            reply(f"Draft merge request: {result['mr_url']}")
+
+
+def load_last_ts(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return str(json.load(f).get("last_ts", "0"))
+    except (OSError, ValueError):
+        return "0"
+
+
+def save_last_ts(path: str, ts: str) -> None:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"last_ts": ts}, f)
+
+
+def run_bot(args) -> None:
+    token = read_secret("SLACK_BOT_TOKEN", "~/.config/nmci-watcher/slack-bot-token")
+    webhook = read_secret("SLACK_WEBHOOK_URL", "~/.config/nmci-watcher/slack-webhook")
+    if not args.channel:
+        args.channel = read_secret(None, "~/.config/nmci-watcher/slack-channel")
+    if not token or not webhook or not args.channel:
+        sys.exit("need a bot token, a webhook and a channel id")
+    slack = Slack(token)
+    bot_id = slack.bot_user_id()
+    log.info("bot user id %s, channel %s", bot_id, args.channel)
+    ts_path = os.path.join(args.state_dir, "bot.json")
+    last = load_last_ts(ts_path)
+    if last == "0":
+        # never reply to anything written before the bot started
+        messages = slack.history(args.channel)
+        last = max((m["ts"] for m in messages), default="0")
+        save_last_ts(ts_path, last)
+        log.info("starting after ts %s", last)
+    while True:
+        try:
+            messages = slack.history(args.channel, oldest=last)
+        except notify.NotifyError as exc:
+            log.warning("history failed: %s", exc)
+            time.sleep(POLL_SECONDS)
+            continue
+        for msg in sorted(messages, key=lambda m: m["ts"]):
+            last = msg["ts"]
+            if msg.get("user") == bot_id or msg.get("bot_id"):
+                continue
+            cmd = parse_command(msg.get("text", ""))
+            if not cmd:
+                continue
+            log.info("command from %s: %s", msg.get("user"), msg.get("text"))
+
+            def reply(text: str) -> None:
+                notify.send(webhook, text)
+
+            execute(cmd, args, webhook, reply)
+        save_last_ts(ts_path, last)
+        time.sleep(POLL_SECONDS)
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--source", default=os.path.expanduser("~/public_html/nm_ci_stats"))
+    p.add_argument("--state-dir", default=os.path.expanduser("~/.nmci-watch"))
+    p.add_argument("--channel", help="Slack channel id (C...) to poll")
+    p.add_argument(
+        "--repo",
+        default=os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")),
+    )
+    p.add_argument("--key-file", help="EnMaaS key file (or env ENMAAS_API_KEY)")
+    p.add_argument("--verify-tls", action="store_true")
+    p.add_argument("-v", "--verbose", action="store_true")
+    args = p.parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+    run_bot(args)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

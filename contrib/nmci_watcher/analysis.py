@@ -1,0 +1,349 @@
+"""Deep analysis of one failing test: an agent loop with read-only tools.
+
+Unlike the daily triage (one request, one category), the analysis lets the
+model investigate: it can run read-only git commands in the NetworkManager-ci
+checkout, read files and search the repo, and it gets the error text of every
+recent occurrence of the failure (not only the latest one). It answers with a
+root cause and, when the fix is in the tests, a concrete edit proposal.
+
+The model never gets write access: the only executed commands are git log,
+show, blame, grep, diff and ls-files, and file reads stay inside the repo.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import time
+from typing import Dict, List, Optional
+
+import report_fetch
+import testinfo
+import triage
+
+MAX_ROUNDS = 12
+TOOL_TIMEOUT = 30
+TOOL_OUTPUT_LIMIT = 6000
+GIT_COMMANDS = ("log", "show", "blame", "diff", "grep", "ls-files")
+GIT_FORBIDDEN = (
+    "--exec",
+    "--output",
+    "--open-files-in-pager",
+    "--ext-diff",
+    "--textconv",
+    "://",
+)
+PROMPT_FILE = os.path.join(os.path.dirname(__file__), "prompts", "analysis.md")
+
+
+class AnalysisError(Exception):
+    pass
+
+
+def run_tool(argv: List[str], repo: str) -> str:
+    """Run one whitelisted git command in the repo, read-only."""
+    if not argv:
+        raise AnalysisError("empty command")
+    if argv[0] != "git":
+        raise AnalysisError(f"unknown tool {argv[0]!r}, only git is allowed")
+    argv = argv[:]
+    for i, arg in enumerate(argv):
+        if i and arg.startswith("-"):
+            for bad in GIT_FORBIDDEN:
+                if bad in arg:
+                    raise AnalysisError(f"flag {arg!r} is not allowed")
+    sub = argv[1] if len(argv) > 1 else ""
+    if sub not in GIT_COMMANDS:
+        raise AnalysisError(f"git {sub!r} is not allowed")
+    if any(a in ("push", "commit", "config", "apply", "checkout") for a in argv[1:]):
+        raise AnalysisError("write commands are not allowed")
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    try:
+        proc = subprocess.run(
+            argv,
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            timeout=TOOL_TIMEOUT,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        return "(command timed out)"
+    out = proc.stdout or proc.stderr or "(no output)"
+    return out[:TOOL_OUTPUT_LIMIT] + (
+        "\n(output truncated)" if len(out) > TOOL_OUTPUT_LIMIT else ""
+    )
+
+
+def read_file_lines(path: str, repo: str, start: int = 1, end: int = 200) -> str:
+    """Read a limited range of one file inside the repo."""
+    full = os.path.realpath(os.path.join(repo, path))
+    root = os.path.realpath(repo)
+    if not (full == root or full.startswith(root + os.sep)):
+        raise AnalysisError("path escapes the repository")
+    if not os.path.isfile(full):
+        raise AnalysisError(f"{path} does not exist")
+    with open(full, encoding="utf-8", errors="replace") as f:
+        lines = f.readlines()
+    start = max(1, start)
+    end = min(len(lines), end)
+    body = "".join(f"{i:>5}: {lines[i - 1]}" for i in range(start, end + 1))
+    return body[:TOOL_OUTPUT_LIMIT] + (
+        "\n(output truncated)" if len(body) > TOOL_OUTPUT_LIMIT else ""
+    )
+
+
+def parse_json_block(text: str) -> Optional[dict]:
+    start = text.find("{")
+    if start == -1:
+        return None
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(text[start:])
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def gather_evidence(test: str, args) -> dict:
+    """Everything the analysis starts from: occurrences, errors, git context."""
+    import collect
+
+    source = collect.Source(args.source, args.verify_tls)
+    conf, _ = source.read("conf.js")
+    evidence = {"test": test, "occurrences": [], "scenarios": []}
+    for project in collect.parse_projects(conf):
+        try:
+            text, _ = source.read(f"cache/{project.project}.json")
+        except (OSError, ValueError):
+            continue
+        cache = collect.parse_cache(text)
+        info = cache.failures.get(test)
+        if info is None:
+            continue
+        failing = [
+            b for b in cache.builds if test in b.failures and b.status != "RUNNING"
+        ]
+        failing.sort(key=lambda b: b.id, reverse=True)
+        entry = {
+            "project": project.name,
+            "kind": project.kind,
+            "failing_builds": [b.id for b in failing[:10]],
+            "reports": {},
+        }
+        if info.artifact_urls:
+            newest = sorted(info.artifact_urls.items(), reverse=True)[:3]
+            for build_id, url in newest:
+                try:
+                    excerpt = report_fetch.make_excerpt(report_fetch.fetch_html(url))
+                except report_fetch.FetchError:
+                    continue
+                entry["reports"][str(build_id)] = {
+                    "error": excerpt.error_text[:1500],
+                    "nm_version": excerpt.nm_version,
+                    "traceback": excerpt.traceback_tail[:1500],
+                    "commands": excerpt.commands[:1500],
+                    "journal": excerpt.journal[:2000],
+                }
+        evidence["occurrences"].append(entry)
+    if not evidence["occurrences"]:
+        raise AnalysisError(f"test {test} was not found failing in any cache")
+    scenarios = testinfo.find_scenarios(args.repo, test)
+    evidence["scenarios"] = [
+        {
+            "file": s["file"],
+            "title": s["title"],
+            "tags": s["tags"],
+            "commentary": s["commentary"],
+        }
+        for s in scenarios
+    ]
+    return evidence
+
+
+def initial_facts(evidence: dict, repo: str) -> List[str]:
+    """Compact facts including the recent git history of the test files."""
+    lines = [f"- test: {evidence['test']}"]
+    files = sorted({s["file"] for s in evidence["scenarios"]})
+    for occ in evidence["occurrences"]:
+        reports = ", ".join(f"#{b}" for b in occ["failing_builds"][:6])
+        lines.append(
+            f"- project {occ['project']} ({occ['kind']}): failing builds {reports}"
+        )
+        errors = {r["error"].strip() for r in occ["reports"].values() if r["error"]}
+        if len(errors) > 1:
+            lines.append(f"  - the error text DIFFERS between the occurrences")
+        elif errors:
+            lines.append(f"  - the error text is the same in every occurrence")
+        versions = sorted(
+            {r["nm_version"] for r in occ["reports"].values() if r["nm_version"]}
+        )
+        if versions:
+            lines.append(f"  - NetworkManager versions: {', '.join(versions)}")
+    for s in evidence["scenarios"]:
+        lines.append(
+            f"- scenario {s['file']}: {s['title']} tags: {' '.join(s['tags'])}"
+        )
+        if s["commentary"]:
+            lines.append(f"  - purpose: {s['commentary']}")
+    if files:
+        git_argv = [
+            "git",
+            "log",
+            "--oneline",
+            "--date=short",
+            "--pretty=format:%h %ad %an %s",
+            "-25",
+            "--",
+        ] + files
+        out = run_tool(git_argv, repo)
+        if out.strip() and "does not exist" not in out and "fatal" not in out:
+            lines.append("- recent commits touching the scenario files:")
+            lines += ["  " + l for l in out.splitlines() if l.strip()]
+        mapper = run_tool(
+            ["git", "grep", "-n", evidence["test"], "--", "mapper.yaml"], repo
+        )
+        if mapper.strip() and "no matches" not in mapper:
+            lines.append("- mapper entries:")
+            lines += ["  " + l for l in mapper.splitlines()[:8]]
+    return lines
+
+
+def analysis_prompt() -> str:
+    with open(PROMPT_FILE, encoding="utf-8") as f:
+        return f.read()
+
+
+def agent_loop(client: triage.Client, system: str, facts_text: str, model: str) -> dict:
+    """Let the model investigate with read-only tools until it answers."""
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": facts_text},
+    ]
+    for round_no in range(MAX_ROUNDS):
+        text = client.chat(
+            model, system="", user="\n\n".join(m["content"] for m in messages)
+        )
+        answer = parse_json_block(text)
+        if answer is None:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": f"Your answer was not valid JSON. Answer with one JSON object only. Got: {text[:300]}",
+                }
+            )
+            continue
+        if "tool" in answer:
+            tool = answer["tool"]
+            if tool == "git":
+                argv = answer.get("argv")
+                if not isinstance(argv, list) or not all(
+                    isinstance(a, str) for a in argv
+                ):
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": 'The git tool needs "argv": a list of strings starting with "git", e.g. ["git", "log", "-5", "--", "features/scenarios/ipv6.feature"]. Try again.',
+                        }
+                    )
+                    continue
+                try:
+                    output = run_tool(argv, client.repo)
+                except AnalysisError as exc:
+                    output = f"ERROR: {exc}"
+            elif tool == "read":
+                path = answer.get("path")
+                if not isinstance(path, str):
+                    output = 'ERROR: the read tool needs "path"'
+                else:
+                    try:
+                        output = read_file_lines(
+                            path,
+                            client.repo,
+                            int(answer.get("from", 1)),
+                            int(answer.get("to", 200)),
+                        )
+                    except (AnalysisError, ValueError) as exc:
+                        output = f"ERROR: {exc}"
+            else:
+                output = f"ERROR: unknown tool {tool!r}, use git or read"
+            messages.append(
+                {
+                    "role": "user",
+                    "content": f"TOOL OUTPUT:\n{output}\n\nContinue investigating, or give the final JSON answer.",
+                }
+            )
+            continue
+        if "root_cause" in answer:
+            return answer
+        messages.append(
+            {
+                "role": "user",
+                "content": "The final answer must contain root_cause. Continue investigating with tools, then answer with the JSON object.",
+            }
+        )
+    raise AnalysisError(f"no final answer after {MAX_ROUNDS} rounds")
+
+
+def analyze_test(test: str, args, want_mr: bool = False) -> dict:
+    """Full pipeline: evidence -> agent loop -> optional merge request."""
+    key = triage.read_key(args.key_file)
+    if not key:
+        raise AnalysisError("no EnMaaS key found")
+    evidence = gather_evidence(test, args)
+    facts = initial_facts(evidence, args.repo)
+    facts_text = (
+        "FACTS:\n"
+        + "\n".join(facts)
+        + "\n\nREPORTS:\n"
+        + json.dumps(evidence["occurrences"], indent=1, default=str)[:20000]
+    )
+    client = triage.Client(key)
+    client.repo = args.repo
+    model = triage.MODELS[0]
+    result = agent_loop(client, analysis_prompt(), facts_text, model)
+    result["test"] = test
+    result["mr_url"] = None
+    if want_mr and result.get("proposed_fix"):
+        try:
+            result["mr_url"] = create_merge_request(test, result, args)
+        except Exception as exc:  # noqa: BLE001 - report the failure, keep the analysis
+            result["mr_error"] = f"{type(exc).__name__}: {exc}"
+    return result
+
+
+def format_result(result: dict) -> str:
+    lines = [
+        f"*Analysis of `{result['test']}`* — {result.get('category', 'unknown')} "
+        f"({result.get('confidence', 'low')})",
+        f"Root cause: {result.get('root_cause', '?')}",
+    ]
+    for ev in result.get("evidence", [])[:6]:
+        lines.append(f"• `{ev}`")
+    fix = result.get("proposed_fix")
+    if fix:
+        lines.append(
+            f"Proposed fix in `{fix.get('file')}`: change\n```\n{fix.get('old_text', '')}\n```\nto\n```\n{fix.get('new_text', '')}\n```"
+        )
+    if result.get("next_step"):
+        lines.append(f"Next step: {result['next_step']}")
+    if result.get("mr_error"):
+        lines.append(f"Merge request failed: {result['mr_error']}")
+    return "\n".join(lines)
+
+
+def create_merge_request(test: str, result: dict, args) -> str:
+    """Apply the proposed fix on a branch and open a draft merge request."""
+    import gitlab_mr
+
+    fix = result["proposed_fix"]
+    return gitlab_mr.create_mr(
+        test=test,
+        file_path=fix["file"],
+        old_text=fix["old_text"],
+        new_text=fix["new_text"],
+        title=result.get("summary") or result.get("root_cause", "")[:70],
+        description=format_result(result),
+        repo=args.repo,
+    )
