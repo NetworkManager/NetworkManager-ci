@@ -655,8 +655,8 @@ def dispatch(cmd, args, webhook, reply) -> None:
         if _busy():
             age = int(time.time() - (CURRENT["started"] or time.time())) // 60
             reply(
-                f":hourglass: Busy — {CURRENT['desc']} (started {age} min ago). "
-                "Say `stop` first."
+                f":hourglass: Busy — {CURRENT['desc']} is running "
+                f"(started {age} min ago). Say `stop` to cancel it."
             )
             return
         CURRENT["stop"].clear()
