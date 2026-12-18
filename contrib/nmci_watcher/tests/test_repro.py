@@ -139,6 +139,21 @@ def test_tf_status_parses_state_host_and_stage(monkeypatch):
     assert status["stage"] == "pipeline/testing"
 
 
+def test_tf_guest_from_log_and_ready(monkeypatch):
+    log = """
+    [14:42] provisioning guest 10.30.85.62
+    [14:53] duration deadline: 356400 seconds
+    [14:53] execute task #2: default-1 on default-0
+    [14:53] /default-1/testing-farm/reserve-system
+    """
+    monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: log)
+    assert repro.tf_guest_from_log("abc") == "10.30.85.62"
+    assert repro.tf_machine_ready("abc") is True
+    monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: "nothing here")
+    assert repro.tf_guest_from_log("abc") is None
+    assert repro.tf_machine_ready("abc") is False
+
+
 def test_resolve_compose(monkeypatch):
     monkeypatch.setattr(
         repro,

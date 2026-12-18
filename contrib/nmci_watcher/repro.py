@@ -38,8 +38,10 @@ TF_API = "https://api.dev.testing-farm.io/v0.1"
 NMCI_URL = "https://github.com/NetworkManager/NetworkManager-ci.git"
 MAX_ATTEMPTS = 10
 PROVISION_TIMEOUT = 45 * 60
+TF_RESERVATION_MINUTES = 120
 SSH_TIMEOUT = 60 * 60
 POLL_SECONDS = 60
+ARTIFACTS_URL = "https://artifacts.redhat.testing.farm"
 
 
 class ReproError(Exception):
@@ -181,6 +183,8 @@ def tf_request(token: str, compose: str, arch: str = "x86_64") -> str:
         "--arch",
         arch,
         "--reserve",
+        "--duration",
+        str(TF_RESERVATION_MINUTES),
         "--no-wait",
     ]
     if os.path.exists(pub_key):
@@ -230,6 +234,46 @@ def tf_status(token: str, request_id: str) -> Dict[str, str]:
         "stage": stage,
         "output": json.dumps(body.get("notes") or [])[:200],
     }
+
+
+def tf_pipeline_log(request_id: str) -> str:
+    """The raw pipeline log; it contains the guest ip once provisioned."""
+    import requests as requests_lib
+
+    try:
+        resp = requests_lib.get(
+            f"{ARTIFACTS_URL}/{request_id}/pipeline.log", timeout=60
+        )
+        return resp.text if resp.status_code == 200 else ""
+    except requests_lib.RequestException:
+        return ""
+
+
+def tf_guest_from_log(request_id: str) -> Optional[str]:
+    """The guest ip: the most frequent lab address in the pipeline log.
+
+    environments_provisioned stays empty while the machine is reserved,
+    but tmt logs the guest address while provisioning it.
+    """
+    import collections
+
+    text = tf_pipeline_log(request_id)
+    if not text:
+        return None
+    ips = re.findall(r"\b10\.\d+\.\d+\.\d+\b", text)
+    if not ips:
+        return None
+    return collections.Counter(ips).most_common(1)[0][0]
+
+
+def tf_machine_ready(request_id: str) -> bool:
+    """True once the pipeline holds the machine in the reserved state.
+
+    The reserve-system step is injected by --reserve and starts right
+    after the plan's own test finished - at that point guest setup,
+    envsetup and the test have all completed.
+    """
+    return "reserve-system" in tf_pipeline_log(request_id)
 
 
 def tf_cancel(token: str, request_id: str) -> None:
@@ -377,7 +421,11 @@ def repro_test(test: str, args, progress=None) -> dict:
                 last_stage = status["stage"]
                 if progress:
                     progress(f":hourglass: {status['stage']}…")
-            if status["host"] and status["state"] in ("running", "complete"):
+            # the guest ip only shows up in the pipeline log, and the
+            # machine is usable once the reserve-system step holds it
+            if not status["host"]:
+                status["host"] = tf_guest_from_log(request_id)
+            if status["host"] and tf_machine_ready(request_id):
                 host = status["host"]
                 break
             if status["state"] == "complete" and not status["host"]:
