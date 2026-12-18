@@ -1,0 +1,365 @@
+"""Reproduce one failing NMCI test on a disposable Testing Farm machine.
+
+No Kerberos is involved anywhere: Testing Farm authenticates with an API
+token (``~/.config/nmci_watcher/testing-farm-token``), the Beaker job of the
+failing nightly is only READ (``bkr job-results`` works anonymously) to copy
+its compose and the NetworkManager copr repo, and the bot gets root ssh on
+the guest through ``--ssh-public-key``. The machine is always cancelled at
+the end, also when the reproduction fails halfway.
+
+Flow: find the latest failing build in the cache -> read its Beaker job
+parameters (compose, NM_COPR) -> ``testing-farm request --reserve`` with
+``plan/watcher-repro`` (provision-only plan) -> ssh in, install the NM
+build the nightly used, clone NetworkManager-ci, run ``./test_run.sh <test>``
+in a loop until it fails (or a cap) -> report -> cancel the request.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import time
+from typing import Dict, List, Optional, Tuple
+
+BEAKER_JOB_RE = re.compile(r"beaker\.engineering\.redhat\.com/jobs/(\d+)")
+UUID_RE = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I
+)
+IP_RE = re.compile(r"\b(?:10|2620:00c0)\.[0-9a-f.:]+\b|\b10\.\d+\.\d+\.\d+\b")
+
+TF_GIT_URL = "https://gitlab.freedesktop.org/NetworkManager/NetworkManager-ci.git"
+TF_GIT_REF = "vb/nmci-watcher"
+TF_PLAN = "watcher-repro"
+NMCI_URL = "https://github.com/NetworkManager/NetworkManager-ci.git"
+MAX_ATTEMPTS = 10
+PROVISION_TIMEOUT = 45 * 60
+SSH_TIMEOUT = 60 * 60
+POLL_SECONDS = 60
+
+
+class ReproError(Exception):
+    pass
+
+
+def run_cmd(
+    argv: List[str], timeout: int = 120, env: Dict[str, str] = None
+) -> Tuple[int, str]:
+    merged = dict(os.environ)
+    if env:
+        merged.update(env)
+    try:
+        proc = subprocess.run(
+            argv, capture_output=True, text=True, timeout=timeout, env=merged
+        )
+    except subprocess.TimeoutExpired:
+        return 124, "(command timed out)"
+    return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+
+def read_token(path: Optional[str] = None) -> Optional[str]:
+    token = os.environ.get("TESTING_FARM_API_TOKEN")
+    if token:
+        return token.strip()
+    path = path or os.path.expanduser("~/.config/nmci-watcher/testing-farm-token")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read().strip()
+        return text or None
+    except OSError:
+        return None
+
+
+def find_latest_failure(test: str, source) -> Dict[str, str]:
+    """Newest failing build of the test: build id, Beaker job, project name."""
+    import collect
+
+    conf, _ = source.read("conf.js")
+    best = None
+    for project in collect.parse_projects(conf):
+        try:
+            text, _ = source.read(f"cache/{project.project}-builds.json")
+            doc = json.loads(text)
+        except (OSError, ValueError):
+            continue
+        for obj in _walk(doc):
+            if "py/object" not in obj or "id" not in obj:
+                continue
+            fails = obj.get("failures") or {}
+            names = [k for k in fails if k != "py/id"]
+            if test not in names:
+                continue
+            if best and obj["id"] <= best["build_id"]:
+                continue
+            description = " ".join(str(v) for v in _walk_values(obj, "description"))
+            beaker = BEAKER_JOB_RE.search(description)
+            best = {
+                "project": project.project,
+                "project_name": project.name,
+                "build_id": obj["id"],
+                "beaker_job": beaker.group(1) if beaker else None,
+            }
+    if not best:
+        raise ReproError(f"test {test} was not found failing in any cache")
+    return best
+
+
+def _walk(obj):
+    stack = [obj]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            yield item
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+
+
+def _walk_values(obj, key):
+    for item in _walk(obj):
+        if key in item:
+            yield item[key]
+
+
+def job_params(beaker_job_id: str) -> Dict[str, str]:
+    """Compose and NM_COPR of the failing nightly, read anonymously."""
+    rc, out = run_cmd(
+        ["bkr", "job-results", "--prettyxml", f"J:{beaker_job_id}"], timeout=180
+    )
+    if rc != 0:
+        raise ReproError(f"cannot read Beaker job {beaker_job_id}: {out.strip()[:200]}")
+    params = {
+        "compose": None,
+        "nm_copr": None,
+    }
+    m = re.search(r"<distroRequires>.*?value=\"([^\"]+)\"", out, re.S)
+    if m:
+        params["compose"] = m.group(1)
+    m = re.search(r'name="NM_COPR" value="([^"]+)"', out)
+    if m:
+        params["nm_copr"] = m.group(1).strip()
+    if not params["compose"]:
+        raise ReproError(f"no compose found in Beaker job {beaker_job_id}")
+    return params
+
+
+def tf_env(token: str) -> Dict[str, str]:
+    return {"TESTING_FARM_API_TOKEN": token}
+
+
+def tf_request(token: str, compose: str, arch: str = "x86_64") -> str:
+    pub_key = os.path.expanduser("~/.ssh/id_rsa.pub")
+    argv = [
+        "testing-farm",
+        "request",
+        "--git-url",
+        TF_GIT_URL,
+        "--git-ref",
+        TF_GIT_REF,
+        "--plan",
+        TF_PLAN,
+        "--compose",
+        compose,
+        "--arch",
+        arch,
+        "--reserve",
+    ]
+    if os.path.exists(pub_key):
+        argv += ["--ssh-public-key", pub_key]
+    rc, out = run_cmd(argv, timeout=600, env=tf_env(token))
+    m = UUID_RE.search(out)
+    if rc != 0 or not m:
+        raise ReproError(f"testing-farm request failed: {out.strip()[:400]}")
+    return m.group(0)
+
+
+def tf_status(token: str, request_id: str) -> Dict[str, str]:
+    rc, out = run_cmd(
+        ["testing-farm", "request", "status", "--id", request_id],
+        timeout=120,
+        env=tf_env(token),
+    )
+    state = "unknown"
+    m = re.search(r"\bstate:?\s*(\w+)", out)
+    if m:
+        state = m.group(1)
+    elif rc == 0 and '"state"' in out:
+        try:
+            state = json.loads(out).get("state", state)
+        except ValueError:
+            pass
+    host = None
+    m = re.search(r"hostname:?\s*([0-9a-zA-Z.:-]+)", out)
+    if m:
+        host = m.group(1)
+    else:
+        m = IP_RE.search(out)
+        if m:
+            host = m.group(0)
+    return {"state": state, "host": host, "output": out}
+
+
+def tf_cancel(token: str, request_id: str) -> None:
+    run_cmd(
+        ["testing-farm", "cancel", "--id", request_id], timeout=120, env=tf_env(token)
+    )
+
+
+def ssh_run(host: str, script: str, timeout: int = SSH_TIMEOUT, progress=None):
+    """Run a script on the guest as root, streaming progress lines."""
+    argv = [
+        "ssh",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        "UserKnownHostsFile=/dev/null",
+        "-o",
+        "ConnectTimeout=20",
+        "-o",
+        "LogLevel=ERROR",
+        f"root@{host}",
+        "bash -s",
+    ]
+    proc = subprocess.Popen(
+        argv,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    assert proc.stdin
+    proc.stdin.write(script)
+    proc.stdin.close()
+    interesting = re.compile(r"ATTEMPT|REPRO_|error:|Error|ASSERT FAILED|Traceback")
+    collected = []
+    for line in proc.stdout:
+        collected.append(line)
+        if progress and interesting.search(line):
+            progress(line.strip()[:300])
+        if len(collected) > 5000:
+            collected = collected[-5000:]
+    rc = proc.wait(timeout=timeout)
+    return rc, "".join(collected)
+
+
+GUEST_SCRIPT = """
+set -x
+cat > /etc/yum.repos.d/nm-main.repo <<REPO
+[nm-main]
+name=NetworkManager main (debug)
+baseurl={nm_copr}
+enabled=1
+gpgcheck=0
+REPO
+dnf -y upgrade NetworkManager NetworkManager-libnm
+rpm -q NetworkManager
+if [ ! -d /root/NetworkManager-ci ]; then
+    git clone -q {nmci_url} /root/NetworkManager-ci
+fi
+cd /root/NetworkManager-ci
+a=0
+while ./test_run.sh {test}; do
+    a=$((a+1))
+    echo "ATTEMPT $a passed"
+    [ $a -ge {max_attempts} ] && break
+done
+echo "REPRO_RESULT attempts=$a (0 means the first run already failed)"
+journalctl -u NetworkManager --no-pager | tail -n 150
+"""
+
+
+def repro_test(test: str, args, progress=None) -> dict:
+    """Full pipeline; the Testing Farm machine is always cancelled."""
+    token = read_token()
+    if not token:
+        raise ReproError("no Testing Farm token found")
+    if progress:
+        progress(f":mag: finding the latest failing build of `{test}`…")
+    source = _make_source(args)
+    failure = find_latest_failure(test, source)
+    if not failure["beaker_job"]:
+        raise ReproError(
+            f"build #{failure['build_id']} of {failure['project_name']} has no Beaker job id"
+        )
+    if progress:
+        progress(
+            f":mag: {failure['project_name']} build #{failure['build_id']}, "
+            f"Beaker job J:{failure['beaker_job']} — reading its compose and NM repo"
+        )
+    params = job_params(failure["beaker_job"])
+    if progress:
+        progress(
+            f":white_check_mark: provisioning {params['compose']} x86_64 on Testing Farm "
+            "(no Kerberos, API token only; takes 10-20 min)…"
+        )
+    request_id = tf_request(token, params["compose"])
+    if progress:
+        progress(f":clock1: request {request_id} submitted, waiting for the machine…")
+    host = None
+    deadline = time.time() + PROVISION_TIMEOUT
+    try:
+        while time.time() < deadline:
+            status = tf_status(token, request_id)
+            if status["state"] in ("error", "failed"):
+                raise ReproError(
+                    f"provisioning failed: {status['output'].strip()[:300]}"
+                )
+            if (
+                status["state"] in ("running", "complete", "done", "passed")
+                and status["host"]
+            ):
+                host = status["host"]
+                break
+            time.sleep(POLL_SECONDS)
+        if not host:
+            raise ReproError(
+                f"no machine after {PROVISION_TIMEOUT // 60} min, "
+                f"last status: {status['output'].strip()[:200]}"
+            )
+        if progress:
+            progress(
+                f":computer: machine ready: `root@{host}` — installing the NM build "
+                f"the nightly used and running `{test}` (up to {MAX_ATTEMPTS} attempts)…"
+            )
+        rc, out = ssh_run(
+            host,
+            GUEST_SCRIPT.format(
+                nm_copr=params["nm_copr"] or "",
+                nmci_url=NMCI_URL,
+                test=test,
+                max_attempts=MAX_ATTEMPTS,
+            ),
+            progress=progress,
+        )
+        m = re.search(r"REPRO_RESULT attempts=(\d+)", out)
+        attempts = int(m.group(1)) if m else -1
+        result = {
+            "test": test,
+            "project": failure["project_name"],
+            "build": failure["build_id"],
+            "compose": params["compose"],
+            "host": host,
+            "request_id": request_id,
+            "attempts": attempts,
+            "reproduced": attempts < MAX_ATTEMPTS,
+            "output_tail": out[-3000:],
+        }
+        if progress:
+            verdict = (
+                f":tada: could NOT reproduce in {MAX_ATTEMPTS} attempts"
+                if not result["reproduced"]
+                else f":rotating_light: REPRODUCED after {attempts} passing attempt(s)"
+            )
+            progress(f"{verdict} on {host}")
+        return result
+    finally:
+        tf_cancel(token, request_id)
+        if progress:
+            progress(":recycle: Testing Farm request cancelled, machine released")
+
+
+def _make_source(args):
+    import collect
+
+    return collect.Source(args.source, args.verify_tls)

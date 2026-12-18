@@ -1,0 +1,9 @@
+summary: Provision a disposable machine for the nmci watcher repro
+description: |
+    Provisioned and reserved by the nmci_watcher Slack bot (its "repro"
+    command). The plan itself does not test anything: after provisioning,
+    the bot installs the NetworkManager build the failing nightly used
+    and runs one test over ssh. See contrib/nmci_watcher/repro.py.
+execute:
+    how: shell
+    script: echo "nmci watcher repro machine ready"

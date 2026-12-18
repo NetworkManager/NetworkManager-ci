@@ -47,6 +47,7 @@ RE_ANALYZE = re.compile(
     r"^analyze\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?\s*(.*)",
     re.I,
 )
+RE_REPRO = re.compile(r"^repro(?:duce)?\s+[`]?([\w.]+)[`]?", re.I)
 
 
 def read_secret(env: str, path: str) -> Optional[str]:
@@ -112,6 +113,9 @@ def parse_command(text: str) -> Optional[dict]:
     m = RE_SUPPRESS.match(text)
     if m:
         return {"cmd": "suppress", "test": m.group(1)}
+    m = RE_REPRO.match(text)
+    if m:
+        return {"cmd": "repro", "test": m.group(1)}
     m = RE_UNSUPPRESS.match(text)
     if m:
         return {"cmd": "unsuppress", "test": m.group(1)}
@@ -160,6 +164,7 @@ def status_text(source: str, state_dir: str, verify_tls: bool = False) -> str:
 HELP_TEXT = """Commands (or just ask in plain words, a router figures it out):
 • `analyze <test>` — deep analysis of a failing test
 • `analyze and do MR for <test>` — analysis + draft merge request when a fix is found
+• `repro <test>` — reproduce the failure on a disposable Testing Farm machine (installs the same NM build as the failing nightly, runs the test in a loop; 20-60 min, no Kerberos)
 • `<test> is solved` / `suppress <test>` — hide the finding (returns after 3 failing builds in a row)
 • `unsuppress <test>` — show a suppressed test again
 • `list` / `status` — current findings
@@ -234,9 +239,28 @@ def route_message(text: str, args) -> Optional[dict]:
     return obj if isinstance(obj, dict) else None
 
 
+def _repro_summary(result: dict) -> str:
+    if result["reproduced"]:
+        head = (
+            f":rotating_light: *`{result['test']}` reproduced* on {result['host']} "
+            f"({result['compose']}, {result['project']} build #{result['build']}): "
+            f"failed after {result['attempts']} passing attempt(s)."
+        )
+    else:
+        head = (
+            f":tada: *`{result['test']}` did not reproduce* in "
+            f"{result['attempts']} attempts on {result['host']} "
+            f"({result['compose']})."
+        )
+    tail = "\n".join(result["output_tail"].splitlines()[-8:])
+    return head + "\nLast output:\n```" + tail + "```"
+
+
 def action_to_command(action: dict) -> Optional[dict]:
     """Translate the router action into the same shape parse_command returns."""
     kind = action.get("action")
+    if kind == "repro":
+        return {"cmd": "repro", "test": action.get("test", "")}
     if kind == "analyze":
         return {
             "cmd": "analyze",
@@ -299,6 +323,22 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
         reply(analysis.format_result(result))
         if result.get("mr_url"):
             reply(f"Draft merge request: {result['mr_url']}")
+    elif cmd["cmd"] == "repro":
+        import repro
+
+        reply(
+            f"Reproducing `{cmd['test']}` on a disposable Testing Farm machine "
+            "(no Kerberos). This takes 20-60 minutes…"
+        )
+        try:
+            result = repro.repro_test(
+                cmd["test"], args, progress=lambda text: reply(text)
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.exception("repro failed")
+            reply(f"Repro of `{cmd['test']}` failed: `{type(exc).__name__}: {exc}`")
+            return
+        reply(_repro_summary(result))
     elif cmd["cmd"] == "answer":
         reply(cmd.get("reply") or "I did not understand that.")
 
