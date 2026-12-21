@@ -136,14 +136,15 @@ def parse_command(text: str) -> Optional[dict]:
     """Return the command in a message, or None when it is not a command."""
     text = RE_MENTION.sub("", text.strip())
     low = text.lower()
-    if low in ("help", "?"):
+    bare = low.rstrip("?!.,: ")
+    if bare in ("help", "list", "status", "progress"):
+        return {"cmd": "help"} if bare == "help" else {"cmd": "list"}
+    if low == "?":
         return {"cmd": "help"}
-    if low in ("list", "status"):
-        return {"cmd": "list"}
     if RE_STOP.match(text.strip()):
         return {"cmd": "stop"}
     if RE_PROGRESS.match(text.strip()):
-        return {"cmd": "progress"}
+        return {"cmd": "list"}
     m = RE_ANALYZE.match(text)
     if m:
         trailing = m.group(2) or ""
@@ -235,7 +236,7 @@ HELP_TEXT = """Commands (or just ask in plain words, a router figures it out):
 • `make MR <test>` — draft merge request from the fix the last analysis proposed
 • `<test> is solved` / `suppress <test>` — hide the finding (returns after 3 failing builds in a row)
 • `unsuppress <test>` — show a suppressed test again
-• `list` / `status` — current findings
+• `list` / `status` / `progress` — what is running and the current findings (punctuation optional)
 • `help`
 The daily run at 07:30 posts news automatically."""
 
@@ -375,8 +376,8 @@ def action_to_command(action: dict) -> Optional[dict]:
     kind = action.get("action")
     if kind == "stop":
         return {"cmd": "stop"}
-    if kind == "progress":
-        return {"cmd": "progress"}
+    if kind in ("progress", "list"):
+        return {"cmd": "list"}
     if kind == "mr":
         return {"cmd": "mr", "test": action.get("test", "")}
     if kind == "release":
@@ -409,9 +410,6 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
     state_path = os.path.join(args.state_dir, "state.json")
     if cmd["cmd"] == "help":
         reply(HELP_TEXT)
-    elif cmd["cmd"] == "progress":
-        line = _busy_line()
-        reply(line or "Nothing is running right now.")
     elif cmd["cmd"] == "stop":
         _stop_everything(args, reply)
     elif cmd["cmd"] == "list":

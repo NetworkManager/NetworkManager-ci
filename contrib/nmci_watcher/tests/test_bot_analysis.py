@@ -290,9 +290,12 @@ def test_stop_command_parsing():
         "mr": False,
         "again": False,
     }
-    assert bot.parse_command("any progress?") == {"cmd": "progress"}
-    assert bot.parse_command("progress") == {"cmd": "progress"}
-    assert bot.parse_command("jak to jde") == {"cmd": "progress"}
+    assert bot.parse_command("any progress?") == {"cmd": "list"}
+    assert bot.parse_command("progress") == {"cmd": "list"}
+    assert bot.parse_command("status?") == {"cmd": "list"}
+    assert bot.parse_command("status") == {"cmd": "list"}
+    assert bot.parse_command("list?") == {"cmd": "list"}
+    assert bot.parse_command("jak to jde") == {"cmd": "list"}
     assert bot.parse_command("stopping everything") is None
 
 
