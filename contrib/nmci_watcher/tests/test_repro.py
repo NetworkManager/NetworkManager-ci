@@ -606,6 +606,12 @@ def test_watcher_repro_plan_is_valid_tmt():
 
         pytest.skip("tmt not installed")
     root = pathlib.Path(__file__).resolve().parents[3]
+    if not (root / ".fmf" / "version").exists():
+        # a partial deploy tree (e.g. rsynced to the stats host) has no
+        # fmf metadata - plan validation only works in a full checkout
+        import pytest
+
+        pytest.skip("not a full NetworkManager-ci checkout")
     proc = subprocess.run(
         [
             "tmt",
