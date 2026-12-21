@@ -177,7 +177,6 @@ def test_tf_request_parses_uuid(monkeypatch, tmp_path):
     def fake_run(argv, timeout=120, env=None):
         assert "--reserve" in argv
         assert "--no-wait" in argv
-        assert "kernel-options-post=net.ifnames=0 biosdevname=0" in argv
         assert str(pub) in argv  # --ssh-public-key
         # base64 so the cli never sees the spaces inside the key
         import base64 as b64

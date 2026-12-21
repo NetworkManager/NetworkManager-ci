@@ -193,12 +193,6 @@ def tf_request(token: str, compose: str, arch: str = "x86_64") -> str:
         "--duration",
         str(TF_RESERVATION_MINUTES),
         "--no-wait",
-        # NMCI's testbed setup expects the primary NIC to be eth0, like
-        # on the Beaker machines of the nightly jobs; without this the
-        # guest comes up with a predictable name (ens*) and every
-        # attempt fails in envsetup before the test even runs
-        "--kickstart",
-        "kernel-options-post=net.ifnames=0 biosdevname=0",
     ]
     if os.path.exists(BOT_KEY_PUB):
         argv += ["--ssh-public-key", BOT_KEY_PUB]
@@ -345,11 +339,67 @@ def _ssh_base_argv(host: str) -> List[str]:
         "ConnectTimeout=20",
         "-o",
         "LogLevel=ERROR",
+        # notice a dead connection within ~60s instead of hanging forever
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=4",
     ]
     if os.path.exists(BOT_KEY):
         argv += ["-i", BOT_KEY, "-o", "IdentitiesOnly=yes"]
     argv.append(f"root@{host}")
     return argv
+
+
+def run_loop_detached(host, script, progress=None, stop=None, timeout=SSH_TIMEOUT):
+    """Start the test loop detached on the guest and poll its log.
+
+    The envsetup renames the network devices, which bounces the very
+    network the ssh session runs over - a single streamed session
+    cannot survive it. The loop therefore runs under nohup on the
+    guest and every poll is a fresh connection that simply retries
+    after a bounce.
+    """
+    log = "/var/tmp/repro.log"
+    start_cmd = (
+        "cat > /var/tmp/repro.sh; chmod +x /var/tmp/repro.sh; "
+        f"nohup bash /var/tmp/repro.sh > {log} 2>&1 & echo LOOP_STARTED"
+    )
+    _start_with_retries(host, start_cmd, script, progress=progress)
+    if progress:
+        progress(":hourglass: test loop started on the guest, polling…")
+    interesting = re.compile(r"ATTEMPT|REPRO_|error:|Error|ASSERT FAILED|Traceback")
+    deadline = time.time() + timeout
+    offset = 0
+    while time.time() < deadline:
+        if stop and stop():
+            _ssh_attempt(
+                host,
+                "pkill -f repro.sh; true",
+                timeout=60,
+                progress=None,
+                stop=None,
+            )
+            out += "\nSTOPPED BY THE DEVELOPER\n"
+            return 137, out
+        time.sleep(POLL_SECONDS)
+        poll_cmd = f"tail -c +{offset + 1} {log} 2>/dev/null; echo __POLL_DONE__"
+        rc, new = _ssh_attempt(host, poll_cmd, timeout=120, progress=None, stop=None)
+        if "__POLL_DONE__" not in new:
+            # the poll failed (network still bouncing) - try again later
+            continue
+        new = new.split("__POLL_DONE__")[0]
+        offset += len(new.encode())
+        out += new
+        for line in new.splitlines():
+            if progress and interesting.search(line):
+                progress(line.strip()[:300])
+        if "REPRO_RESULT" in new:
+            return 0, out
+        if "REPRO_SCRIPT_STARTED" not in out:
+            # the log rotated or the loop died instantly
+            return rc, out
+    return 124, out + "\n(polling deadline exceeded)"
 
 
 def ssh_run(
@@ -358,34 +408,13 @@ def ssh_run(
     timeout: int = SSH_TIMEOUT,
     progress=None,
     stop=None,
-    attempts: int = 3,
 ):
-    """Run a script on the guest as root, streaming progress lines.
-
-    Retries when the connection itself fails (the bot key can still be
-    installing); stop() returning True kills the script mid-run (the
-    machine stays).
-    """
-    last_out = ""
-    for attempt in range(1, attempts + 1):
-        rc, out = _ssh_attempt(host, script, timeout, progress, stop)
-        if "REPRO_SCRIPT_STARTED" in out or "STOPPED BY THE DEVELOPER" in out:
-            return rc, out
-        last_out = out
-        if stop and stop():
-            break
-        if attempt < attempts and SSH_CONNECT_FAIL.search(out):
-            if progress:
-                progress(
-                    f":warning: cannot ssh into {host} yet (attempt {attempt}), "
-                    "the key may still be installing - retrying in 60s…"
-                )
-            time.sleep(60)
-    return 1, last_out
+    """Run a short script on the guest as root (one ssh session)."""
+    return _ssh_attempt(host, "bash -s", timeout, progress, stop, stdin_data=script)
 
 
-def _ssh_attempt(host, script, timeout, progress, stop):
-    argv = _ssh_base_argv(host) + ["bash -s"]
+def _ssh_attempt(host, command, timeout, progress, stop, stdin_data=None):
+    argv = _ssh_base_argv(host) + [command]
     proc = subprocess.Popen(
         argv,
         stdin=subprocess.PIPE,
@@ -394,14 +423,14 @@ def _ssh_attempt(host, script, timeout, progress, stop):
         text=True,
     )
     assert proc.stdin
-    proc.stdin.write(script)
+    if stdin_data is not None:
+        proc.stdin.write(stdin_data)
     proc.stdin.close()
-    interesting = re.compile(r"ATTEMPT|REPRO_|error:|Error|ASSERT FAILED|Traceback")
     collected = []
     stopped = False
     for line in proc.stdout:
         collected.append(line)
-        if progress and interesting.search(line):
+        if progress and line.strip():
             progress(line.strip()[:300])
         if stop and stop():
             stopped = True
@@ -414,6 +443,36 @@ def _ssh_attempt(host, script, timeout, progress, stop):
     if stopped:
         return 137, "".join(collected)
     return rc, "".join(collected)
+
+
+def _start_with_retries(host, start_cmd, script, progress=None, attempts: int = 3):
+    """Start the detached loop, retrying while the key may still install."""
+    last = ""
+    for attempt in range(1, attempts + 1):
+        rc, out = _ssh_attempt(
+            host,
+            start_cmd,
+            timeout=120,
+            progress=None,
+            stop=None,
+            stdin_data=script,
+        )
+        if "LOOP_STARTED" in out:
+            return out
+        last = out
+        if attempt < attempts and SSH_CONNECT_FAIL.search(out):
+            if progress:
+                progress(
+                    f":warning: cannot ssh into {host} yet (attempt {attempt}), "
+                    "the key may still be installing - retrying in 60s…"
+                )
+            time.sleep(60)
+    fail = SSH_CONNECT_FAIL.search(last)
+    raise ReproError(
+        f"could not start the test loop on `{host}` ("
+        + (fail.group(0) if fail else f"rc output: {last[-200:]!r}")
+        + ")"
+    )
 
 
 GUEST_SCRIPT = """
@@ -533,7 +592,7 @@ def repro_test(test: str, args, progress=None, stop=None) -> dict:
                 f":computer: machine ready: `root@{host}` — installing the NM build "
                 f"the nightly used and running `{test}` (up to {MAX_ATTEMPTS} attempts)…"
             )
-        rc, out = ssh_run(
+        rc, out = run_loop_detached(
             host,
             GUEST_SCRIPT.format(
                 nm_copr=params["nm_copr"] or "",
