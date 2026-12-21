@@ -42,6 +42,10 @@ TF_RESERVATION_MINUTES = 120
 SSH_TIMEOUT = 60 * 60
 POLL_SECONDS = 60
 ARTIFACTS_URL = "https://artifacts.redhat.testing.farm"
+# dedicated key pair for the repro machines, generated on the host:
+#   ssh-keygen -t ed25519 -f ~/.config/nmci-watcher/id_ed25519 -N "" -C nmci-watcher
+BOT_KEY = os.path.expanduser("~/.config/nmci-watcher/id_ed25519")
+BOT_KEY_PUB = BOT_KEY + ".pub"
 
 
 import analysis
@@ -171,7 +175,6 @@ def tf_env(token: str) -> Dict[str, str]:
 
 
 def tf_request(token: str, compose: str, arch: str = "x86_64") -> str:
-    pub_key = os.path.expanduser("~/.ssh/id_rsa.pub")
     argv = [
         tf_binary(),
         "request",
@@ -190,8 +193,13 @@ def tf_request(token: str, compose: str, arch: str = "x86_64") -> str:
         str(TF_RESERVATION_MINUTES),
         "--no-wait",
     ]
-    if os.path.exists(pub_key):
-        argv += ["--ssh-public-key", pub_key]
+    if os.path.exists(BOT_KEY_PUB):
+        argv += ["--ssh-public-key", BOT_KEY_PUB]
+        # the plan installs this key itself (NMCI_WATCHER_PUBKEY); do not
+        # depend on the reservation flow of the particular compose
+        with open(BOT_KEY_PUB, encoding="utf-8") as f:
+            pubkey = f.read().strip()
+        argv += ["-e", f"NMCI_WATCHER_PUBKEY={pubkey}"]
     rc, out = run_cmd(argv, timeout=600, env=tf_env(token))
     m = UUID_RE.search(out)
     if rc != 0 or not m:
@@ -314,13 +322,8 @@ def resolve_compose(token: str, wanted: str) -> str:
     return wanted
 
 
-def ssh_run(
-    host: str, script: str, timeout: int = SSH_TIMEOUT, progress=None, stop=None
-):
-    """Run a script on the guest as root, streaming progress lines.
-
-    stop() returning True kills the script mid-run (the machine stays).
-    """
+def _ssh_base_argv(host: str) -> List[str]:
+    """ssh argv with the dedicated bot key (only that identity is offered)."""
     argv = [
         "ssh",
         "-o",
@@ -331,9 +334,47 @@ def ssh_run(
         "ConnectTimeout=20",
         "-o",
         "LogLevel=ERROR",
-        f"root@{host}",
-        "bash -s",
     ]
+    if os.path.exists(BOT_KEY):
+        argv += ["-i", BOT_KEY, "-o", "IdentitiesOnly=yes"]
+    argv.append(f"root@{host}")
+    return argv
+
+
+def ssh_run(
+    host: str,
+    script: str,
+    timeout: int = SSH_TIMEOUT,
+    progress=None,
+    stop=None,
+    attempts: int = 3,
+):
+    """Run a script on the guest as root, streaming progress lines.
+
+    Retries when the connection itself fails (the bot key can still be
+    installing); stop() returning True kills the script mid-run (the
+    machine stays).
+    """
+    last_out = ""
+    for attempt in range(1, attempts + 1):
+        rc, out = _ssh_attempt(host, script, timeout, progress, stop)
+        if "REPRO_SCRIPT_STARTED" in out or "STOPPED BY THE DEVELOPER" in out:
+            return rc, out
+        last_out = out
+        if stop and stop():
+            break
+        if attempt < attempts and SSH_CONNECT_FAIL.search(out):
+            if progress:
+                progress(
+                    f":warning: cannot ssh into {host} yet (attempt {attempt}), "
+                    "the key may still be installing - retrying in 60s…"
+                )
+            time.sleep(60)
+    return 1, last_out
+
+
+def _ssh_attempt(host, script, timeout, progress, stop):
+    argv = _ssh_base_argv(host) + ["bash -s"]
     proc = subprocess.Popen(
         argv,
         stdin=subprocess.PIPE,
@@ -365,6 +406,7 @@ def ssh_run(
 
 
 GUEST_SCRIPT = """
+echo REPRO_SCRIPT_STARTED
 set -x
 cat > /etc/yum.repos.d/nm-main.repo <<REPO
 [nm-main]
@@ -388,6 +430,12 @@ done
 echo "REPRO_RESULT attempts=$a (0 means the first run already failed)"
 journalctl -u NetworkManager --no-pager | tail -n 150
 """
+
+
+SSH_CONNECT_FAIL = re.compile(
+    r"Permission denied|Connection refused|No route to host|"
+    r"Connection timed out|Connection closed by remote host|Host key verification failed"
+)
 
 
 def repro_test(test: str, args, progress=None, stop=None) -> dict:
@@ -503,6 +551,17 @@ def repro_test(test: str, args, progress=None, stop=None) -> dict:
                 progress(":octagonal_sign: stopped; the machine stays reserved")
             _keep_machine(args, result)
             return result
+        if "REPRO_SCRIPT_STARTED" not in out:
+            # the script never ran: ssh could not log in at all (all
+            # retries failed) - this is a setup failure, not a reproduction
+            fail = SSH_CONNECT_FAIL.search(out)
+            raise ReproError(
+                f"could not ssh into the machine `{host}` ("
+                + (fail.group(0) if fail else "connection failed")
+                + ") - the Testing Farm request is cancelled. If this "
+                "keeps happening, the key in the plan's "
+                "NMCI_WATCHER_PUBKEY did not reach the guest."
+            )
         m = re.search(r"REPRO_RESULT attempts=(\d+)", out)
         passed_attempts = len(re.findall(r"ATTEMPT \d+ passed", out))
         conn_note = None
@@ -607,22 +666,7 @@ def analyze_on_reserved(
     if not token:
         raise ReproError("no Testing Farm token found")
     # a quick probe before burning model calls on a dead machine
-    rc, _ = run_cmd(
-        [
-            "ssh",
-            "-o",
-            "StrictHostKeyChecking=accept-new",
-            "-o",
-            "UserKnownHostsFile=/dev/null",
-            "-o",
-            "ConnectTimeout=20",
-            "-o",
-            "LogLevel=ERROR",
-            f"root@{info['host']}",
-            "echo alive",
-        ],
-        timeout=45,
-    )
+    rc, _ = run_cmd(_ssh_base_argv(info["host"]) + ["echo alive"], timeout=45)
     if rc != 0:
         raise ReproError(
             f"the reserved machine `{info['host']}` is unreachable (the failing "

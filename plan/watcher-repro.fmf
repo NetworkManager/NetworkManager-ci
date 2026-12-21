@@ -1,10 +1,18 @@
 summary: Provision a disposable machine for the nmci watcher repro
 description: |
     Provisioned and reserved by the nmci_watcher Slack bot (its "repro"
-    command). The plan itself only runs the trivial 'pass' placeholder:
-    after provisioning and the run, the bot installs the NetworkManager
-    build the failing nightly used over ssh and runs one test in a loop.
-    See contrib/nmci_watcher/repro.py.
+    command). The plan installs the bot's public key (passed as the
+    NMCI_WATCHER_PUBKEY environment variable) so the bot can ssh in
+    regardless of what Testing Farm does with its own reservation keys,
+    runs the trivial 'pass' placeholder and lets the reservation hold
+    the machine for the bot. See contrib/nmci_watcher/repro.py.
+prepare:
+    - name: authorize the watcher bot key
+      how: shell
+      script: |
+          mkdir -p /root/.ssh && chmod 700 /root/.ssh
+          grep -qF "$NMCI_WATCHER_PUBKEY" /root/.ssh/authorized_keys 2>/dev/null || echo "$NMCI_WATCHER_PUBKEY" >> /root/.ssh/authorized_keys
+          chmod 600 /root/.ssh/authorized_keys
 discover:
     how: fmf
     filter: name:/tests/pass

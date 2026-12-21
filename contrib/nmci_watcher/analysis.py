@@ -251,6 +251,37 @@ def compact_messages(messages: List[dict]) -> List[dict]:
     return out
 
 
+def ssh_tool_run(host: str, command: str, timeout: int = 180) -> str:
+    """Run one command as root on the disposable repro machine."""
+    if not host:
+        return "ERROR: no machine is available for the ssh tool"
+    if not isinstance(command, str) or not command.strip():
+        return 'ERROR: the ssh tool needs "command"'
+    bot_key = os.path.expanduser("~/.config/nmci-watcher/id_ed25519")
+    argv = [
+        "ssh",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        "UserKnownHostsFile=/dev/null",
+        "-o",
+        "ConnectTimeout=20",
+        "-o",
+        "LogLevel=ERROR",
+    ]
+    if os.path.exists(bot_key):
+        argv += ["-i", bot_key, "-o", "IdentitiesOnly=yes"]
+    argv += [f"root@{host}", command]
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        out = (proc.stdout or "") + (proc.stderr or "")
+    except subprocess.TimeoutExpired:
+        out = f"(ssh command timed out after {timeout}s)"
+    return out[:TOOL_OUTPUT_LIMIT] + (
+        "\n(output truncated)" if len(out) > TOOL_OUTPUT_LIMIT else ""
+    )
+
+
 def agent_loop(
     client: triage.Client,
     system: str,

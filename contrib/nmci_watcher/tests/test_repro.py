@@ -169,11 +169,16 @@ def test_find_latest_failure_walks_cache(tmp_path):
     }
 
 
-def test_tf_request_parses_uuid(monkeypatch):
+def test_tf_request_parses_uuid(monkeypatch, tmp_path):
+    pub = tmp_path / "id_ed25519.pub"
+    pub.write_text("ssh-ed25519 AAAAfake nmci-watcher\n")
+    monkeypatch.setattr(repro, "BOT_KEY_PUB", str(pub))
+
     def fake_run(argv, timeout=120, env=None):
         assert "--reserve" in argv
         assert "--no-wait" in argv
-        assert any("id_rsa.pub" in a for a in argv)
+        assert str(pub) in argv  # --ssh-public-key
+        assert any(a.startswith("NMCI_WATCHER_PUBKEY=ssh-ed25519") for a in argv)
         return (
             0,
             "everything fine\nAPI request id: c1c1c1c1-2222-3333-4444-555555555555\n",
