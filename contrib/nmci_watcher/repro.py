@@ -14,7 +14,7 @@ tmt syncs the repo tree to the guest as ``$TMT_TREE`` even without a
 discover step, so no clone happens either. The bot submits the request with
 ``-e nmci_repro_test=<test>`` (and ``-e nmci_nm_copr=<url>`` when the
 nightly used a copr; values must not contain spaces) and then offset-polls
-the raw pipeline log: the script exit code decides the ``script-00`` result
+the raw pipeline log: the script exit code decides the ``repro-loop`` result
 line (``pass`` = the test failed = reproduced) and the SANITY_OK /
 ATTEMPT / REPRO_RESULT markers carry the details. The machine is always
 cancelled at the end unless the failure reproduced - then ``--reserve``
@@ -371,10 +371,10 @@ def _ssh_base_argv(host: str) -> List[str]:
 
 
 VERDICT_RE = re.compile(r"REPRO_RESULT attempts=(\d+)(?:\s+reproduced=(yes|no))?")
-RESULT_LINE_RE = re.compile(r"\b(pass|fail) /script-00\b")
+RESULT_LINE_RE = re.compile(r"\b(pass|fail) /repro-loop\b")
 # lines worth streaming into the Slack thread while the loop runs
 INTERESTING_RE = re.compile(
-    r"REPRO_|SANITY_|ATTEMPT \d+ passed|prepare task|provision.*error|fail /script"
+    r"REPRO_|SANITY_|ATTEMPT \d+ passed|prepare task|provision.*error|/repro-loop"
 )
 
 
@@ -384,8 +384,8 @@ class PipelineWatch:
     The log contains everything at TF's runner verbosity: the guest ip
     while provisioning, prepare step summaries and - when the runner
     streams test output - the SANITY_OK / ATTEMPT / REPRO_RESULT markers
-    the plan script prints. When it does not, the script-00 result line
-    ("pass /script-00" = reproduced) and the reserve-system step are
+    the plan script prints. When it does not, the repro-loop result
+    line ("pass /repro-loop" = reproduced) and the reserve-system step are
     still there, the verdict is never dependent on live streaming.
     """
 
@@ -410,7 +410,7 @@ class PipelineWatch:
 def parse_verdict(watch: PipelineWatch) -> Optional[dict]:
     """The verdict from the log, or None while the loop still runs.
 
-    The markers are authoritative; the script-00 result line is the
+    The markers are authoritative; the repro-loop result line is the
     fallback for runners that do not stream test output. The exit codes
     of the plan script mean: 0 -> reproduced, 1 -> cap reached, 2 ->
     broken testbed, 3 -> the bot did not pass the test name.
@@ -453,7 +453,7 @@ def parse_verdict(watch: PipelineWatch) -> Optional[dict]:
         return {
             "attempts": None,
             "reproduced": reproduced,
-            "detail": "verdict read from the script-00 result line only "
+            "detail": "verdict read from the repro-loop result line only "
             "(test output did not stream into the pipeline log); details "
             f"in the artifacts {ARTIFACTS_URL}/{watch.request_id}/",
         }
@@ -623,7 +623,7 @@ def _watch_pipeline(
                 f"provisioning failed: {status['output'] or status['state']}"
             )
         if status["state"] in ("error", "failed", "complete"):
-            # a failing script-00 (the "not reproduced" exit code) makes
+            # a failing repro-loop (the "not reproduced" exit code) makes
             # TF flip the request to error - that is a normal verdict
             # path, not a crash. Give the log a grace period to catch up
             # (marker-less runners need the result line + reserve-system

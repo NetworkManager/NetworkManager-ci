@@ -137,18 +137,22 @@ session cannot survive the envsetup network bounce (it renames the network
 devices), the tmt connect provision can. The plan carries the same testbed
 preparation as the nightly (packages, the NM build from the nightly's copr
 repo, vethsetup, envsetup, plus the bot's public ssh key), tmt syncs the
-repo tree to the guest as `$TMT_TREE` (no clone step, no discover step —
-the inline `execute: script` becomes the `script-00` test), and the script
-exit code encodes the verdict: `pass /script-00` = the test failed =
-reproduced, `fail` = cap reached, `2` = broken testbed (sanity `pass` run).
+repo tree to the guest as `$TMT_TREE` (no clone step) and the loop is a
+discover shell test (`/repro-loop`) — tests in the execute step cannot
+be combined with the discover phase Testing Farm injects for `--reserve`
+(tmt 1.81: "Use either 'discover' or 'execute' step to define tests").
+The script exit code encodes the verdict: `pass /repro-loop` = the test
+failed = reproduced, `fail` = cap reached, `2` = broken testbed (sanity
+`pass` run).
 
 The bot only submits the request — `-e nmci_repro_test=<test>`, `-e
 nmci_nm_copr=<url>` (lowercase names, no spaces in values; `when:`
 conditions in tmt 1.81 do not see environment variables, so the copr check
 lives in the script) — and offset-polls the raw pipeline log: the
 `SANITY_OK`/`ATTEMPT n passed`/`REPRO_RESULT attempts=N` markers when the
-runner streams test output, the `script-00` result line otherwise (both
-paths are unit-tested, a runner verbosity change cannot silently break
+runner streams test output, the `repro-loop` result line otherwise (both
+paths are unit-tested, and the plan validation test simulates the TF
+reserve injection, so a runner or plan change cannot silently break
 provisioning). When the failure reproduces, `--reserve` holds the machine
 for `analyze` (ssh with the key from the plan); otherwise the request is
 cancelled. `stop` kills the loop over ssh so the machine stays reserved,

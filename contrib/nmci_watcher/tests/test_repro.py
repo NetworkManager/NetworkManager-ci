@@ -530,11 +530,11 @@ def test_repro_test_stopped_during_loop_keeps_machine(tmp_path, monkeypatch):
 
 def test_repro_test_verdict_from_result_line_fallback(tmp_path, monkeypatch):
     # a runner that does not stream test output: the verdict must still
-    # be readable from the script-00 result line + reserve-system step
+    # be readable from the repro-loop result line + reserve-system step
     ft = FakeTime(
         initial=PROVISIONING_LOG,
         chunks=[
-            "00:00:02 pass /script-00 (on default-0) [1/1]\n",
+            "00:00:02 pass /repro-loop (on default-0) [1/1]\n",
             "reserve-system\n",
         ],
     )
@@ -575,6 +575,9 @@ def test_watcher_repro_plan_file_plumbs_the_verdict():
     plan = (
         pathlib.Path(__file__).resolve().parents[3] / "plan" / "watcher-repro.fmf"
     ).read_text()
+    # the loop is a discover shell test (TF injects its own discover
+    # phase for --reserve; tests in the execute step cannot coexist)
+    assert "name: repro-loop" in plan
     # the markers the bot parses
     assert "REPRO_RESULT attempts=$a reproduced=$rep" in plan
     assert "SANITY_FAILED" in plan
@@ -593,40 +596,41 @@ def test_watcher_repro_plan_file_plumbs_the_verdict():
     assert "exit 1" in plan and "exit 0" in plan
 
 
+def _tmt_root():
+    import pathlib
+
+    return pathlib.Path(__file__).resolve().parents[3]
+
+
+def _run_tmt(args, cwd):
+    import subprocess
+
+    proc = subprocess.run(
+        ["tmt", "run", "--dry"] + args,
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+        timeout=300,
+    )
+    return proc.stdout + proc.stderr
+
+
 def test_watcher_repro_plan_is_valid_tmt():
     # guards against plan drift that TF only reveals when it is too late
     # (a schema-invalid plan or a discover/execute conflict provisions
-    # NOTHING - the exact failure the rework fixed)
-    import pathlib
+    # NOTHING - the exact failures the rework fixed)
     import shutil
-    import subprocess
+
+    import pytest
 
     if shutil.which("tmt") is None:
-        import pytest
-
         pytest.skip("tmt not installed")
-    root = pathlib.Path(__file__).resolve().parents[3]
+    root = _tmt_root()
     if not (root / ".fmf" / "version").exists():
         # a partial deploy tree (e.g. rsynced to the stats host) has no
         # fmf metadata - plan validation only works in a full checkout
-        import pytest
-
         pytest.skip("not a full NetworkManager-ci checkout")
-    proc = subprocess.run(
-        [
-            "tmt",
-            "run",
-            "--dry",
-            "plans",
-            "--filter",
-            "name:^/plan/watcher-repro$",
-        ],
-        capture_output=True,
-        text=True,
-        cwd=root,
-        timeout=300,
-    )
-    out = proc.stdout + proc.stderr
+    out = _run_tmt(["plans", "--filter", "name:^/plan/watcher-repro$"], root)
     # schema problems of OUR plan (the dcb plan has its own, unrelated warn)
     bad = [
         line
@@ -637,5 +641,43 @@ def test_watcher_repro_plan_is_valid_tmt():
     assert not bad, bad
     assert "Cannot append tests from execute" not in out
     assert "Use either 'discover' or 'execute'" not in out
-    # the dry run must reach the provision step with our script as a test
+    # the dry run must reach the provision step with our plan
     assert "/plan/watcher-repro" in out
+
+
+def test_watcher_repro_plan_survives_the_tf_reserve_injection():
+    # --reserve makes Testing Farm inject its own discover how:fmf phase
+    # (the reserve-system test) at run time - the plan must still load
+    # with it. This exact interaction is invisible to a plain dry run:
+    # an execute-defined test + the injected phase made tmt refuse the
+    # plan on the runner ("Use either 'discover' or 'execute'"), the
+    # request then finished without provisioning any machine.
+    import shutil
+
+    import pytest
+
+    if shutil.which("tmt") is None:
+        pytest.skip("tmt not installed")
+    root = _tmt_root()
+    if not (root / ".fmf" / "version").exists():
+        pytest.skip("not a full NetworkManager-ci checkout")
+    out = _run_tmt(
+        [
+            "plans",
+            "--filter",
+            "name:^/plan/watcher-repro$",
+            "discover",
+            "--insert",
+            "--how",
+            "fmf",
+            "--url",
+            "https://gitlab.com/testing-farm/tests",
+            "--ref",
+            "main",
+            "--test",
+            "/testing-farm/reserve-system",
+        ],
+        root,
+    )
+    assert "Use either 'discover' or 'execute'" not in out
+    assert "Cannot append tests from execute" not in out
