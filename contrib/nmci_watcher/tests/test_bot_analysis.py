@@ -234,6 +234,27 @@ def test_dispatch_runs_short_commands_inline():
     assert seen and "Commands" in seen[0]
 
 
+def test_dispatch_runs_long_commands_via_execute():
+    """Long commands start a thread that must call execute - not dispatch
+    again (a self-referencing dispatch made every job reply 'Busy' to
+    itself and die without doing anything)."""
+    called = []
+    original = bot.execute
+    bot.execute = lambda cmd, args, webhook, reply: called.append(cmd)
+    try:
+
+        class Args:
+            state_dir = "/tmp"
+
+        bot.CURRENT["thread"] = None
+        cmd = {"cmd": "repro", "test": "t_x"}
+        bot.dispatch(cmd, Args(), "http://hook", lambda text: None)
+        bot.CURRENT["thread"].join(timeout=5)
+    finally:
+        bot.execute = original
+    assert called == [cmd]
+
+
 def test_stop_command_parsing():
     assert bot.parse_command("stop") == {"cmd": "stop"}
     assert bot.parse_command("stop.") == {"cmd": "stop"}

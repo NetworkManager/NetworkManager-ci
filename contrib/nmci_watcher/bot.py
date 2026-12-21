@@ -695,7 +695,7 @@ def dispatch(cmd, args, webhook, reply) -> None:
 
         def run():
             try:
-                dispatch(cmd, args, webhook, reply)
+                execute(cmd, args, webhook, reply)
             except Exception:  # noqa: BLE001 - the thread must never die silently
                 log.exception("job failed")
                 reply(":boom: the job failed, see the bot journal")
