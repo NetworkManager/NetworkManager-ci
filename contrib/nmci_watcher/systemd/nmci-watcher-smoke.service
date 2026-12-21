@@ -6,4 +6,6 @@ Description=NMCI watcher Testing Farm smoke test (real repro chain, disposable m
 Environment=SSH_AUTH_SOCK=%t/ssh-agent.socket
 ExecStartPre=-/usr/bin/bash -c "SSH_AUTH_SOCK=%t/ssh-agent.socket /usr/bin/ssh-add %h/.ssh/id_rsa"
 ExecStart=%h/nmci-watch/venv/bin/python %h/nmci-watch/repo/contrib/nmci_watcher/smoke.py
+StandardOutput=append:%h/nmci-watch/smoke.log
+StandardError=append:%h/nmci-watch/smoke.log
 TimeoutStartSec=2h
