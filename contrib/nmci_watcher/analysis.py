@@ -97,10 +97,15 @@ def read_file_lines(path: str, repo: str, start: int = 1, end: int = 200) -> str
         lines = f.readlines()
     start = max(1, start)
     end = min(len(lines), end)
+    total = len(lines)
     body = "".join(f"{i:>5}: {lines[i - 1]}" for i in range(start, end + 1))
-    return body[:TOOL_OUTPUT_LIMIT] + (
-        "\n(output truncated)" if len(body) > TOOL_OUTPUT_LIMIT else ""
-    )
+    if len(body) > TOOL_OUTPUT_LIMIT:
+        return (
+            body[:TOOL_OUTPUT_LIMIT]
+            + "\n(output truncated at 6000 chars - narrow the from/to range)"
+        )
+    more = f"; use from={end + 1} for the rest" if end < total else ""
+    return body + f"\n(showing lines {start}-{end} of {total}{more})"
 
 
 def parse_json_block(text: str) -> Optional[dict]:

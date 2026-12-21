@@ -150,6 +150,9 @@ def test_read_file_lines_limits_and_escape(tmp_path):
     (tmp_path / "sub" / "file.txt").write_text("a\nb\nc\nd\n")
     out = analysis.read_file_lines("sub/file.txt", str(tmp_path), 2, 3)
     assert "2: b" in out and "3: c" in out and "1: a" not in out
+    assert "of 4" in out  # the agent learns the file size
+    out = analysis.read_file_lines("sub/file.txt", str(tmp_path))
+    assert "use from=5" not in out  # whole file shown
     try:
         analysis.read_file_lines("../outside.txt", str(tmp_path))
         assert False, "escape should be rejected"
