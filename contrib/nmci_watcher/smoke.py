@@ -35,9 +35,10 @@ SSH_PROBE_ATTEMPTS = 3
 def pick_compose(token: str) -> str:
     """The newest RHEL-10 updates compose TF currently offers.
 
-    The nightly projects the repro reproduces run on RHEL-10 streams, so
-    the smoke uses the same; a compose nobody can provision would fail
-    the smoke for the wrong reason.
+    The nightly projects the repro reproduces run on RHEL-10 updates
+    streams, so the smoke uses the same; a compose nobody can provision
+    (or a pre-release stream like ctc) would fail the smoke for the
+    wrong reason.
     """
     composes = repro.tf_composes(token)
     candidates = [
@@ -48,6 +49,9 @@ def pick_compose(token: str) -> str:
         and "-rc-" not in c
         and "rawhide" not in c
     ]
+    # prefer the updates streams the nightlies actually run on
+    updates = [c for c in candidates if "-updates" in c]
+    candidates = updates or candidates
     if not candidates:
         raise repro.ReproError(f"no RHEL-10 compose available: {composes[:10]}")
     return sorted(candidates)[-1]

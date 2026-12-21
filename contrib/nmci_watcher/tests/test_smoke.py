@@ -24,6 +24,7 @@ def test_pick_compose(monkeypatch):
         repro,
         "tf_composes",
         lambda token: [
+            "RHEL-10.4-ctc",
             "RHEL-10.2-updates-20261203.0",
             "RHEL-10.2-updates-20261212.1",
             "RHEL-10.2-updates-20261212.1-image-mode",
@@ -31,6 +32,8 @@ def test_pick_compose(monkeypatch):
             "RHEL-9.8-updates-20261101.2",
         ],
     )
+    # updates streams win over newer pre-release streams (the nightlies
+    # run on updates composes)
     assert smoke.pick_compose("t") == "RHEL-10.2-updates-20261212.1"
     monkeypatch.setattr(repro, "tf_composes", lambda token: ["CentOS-Stream-9"])
     try:
