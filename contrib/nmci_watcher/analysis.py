@@ -25,9 +25,12 @@ import triage
 
 MAX_ROUNDS = 100
 WRAP_UP_FROM = 80
-FULL_TOOL_OUTPUTS = 8
+FULL_TOOL_OUTPUTS = 5
 TOOL_TIMEOUT = 30
-TOOL_OUTPUT_LIMIT = 6000
+# generous: the model is free and in-house, the only real limit is the
+# model context window; this is a safety valve for pathological reads
+# (a whole mapper.yaml) that would otherwise blow up the conversation
+TOOL_OUTPUT_LIMIT = 30000
 
 
 class Stopped(Exception):
@@ -102,7 +105,8 @@ def read_file_lines(path: str, repo: str, start: int = 1, end: int = 200) -> str
     if len(body) > TOOL_OUTPUT_LIMIT:
         return (
             body[:TOOL_OUTPUT_LIMIT]
-            + "\n(output truncated at 6000 chars - narrow the from/to range)"
+            + f"\n(output truncated at {TOOL_OUTPUT_LIMIT} chars"
+            " - narrow the from/to range)"
         )
     more = f"; use from={end + 1} for the rest" if end < total else ""
     return body + f"\n(showing lines {start}-{end} of {total}{more})"
