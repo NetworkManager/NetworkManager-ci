@@ -193,6 +193,12 @@ def tf_request(token: str, compose: str, arch: str = "x86_64") -> str:
         "--duration",
         str(TF_RESERVATION_MINUTES),
         "--no-wait",
+        # NMCI's testbed setup expects the primary NIC to be eth0, like
+        # on the Beaker machines of the nightly jobs; without this the
+        # guest comes up with a predictable name (ens*) and every
+        # attempt fails in envsetup before the test even runs
+        "--kickstart",
+        "kernel-options-post=net.ifnames=0 biosdevname=0",
     ]
     if os.path.exists(BOT_KEY_PUB):
         argv += ["--ssh-public-key", BOT_KEY_PUB]
