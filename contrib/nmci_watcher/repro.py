@@ -16,6 +16,7 @@ in a loop until it fails (or a cap) -> report -> cancel the request.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -195,11 +196,15 @@ def tf_request(token: str, compose: str, arch: str = "x86_64") -> str:
     ]
     if os.path.exists(BOT_KEY_PUB):
         argv += ["--ssh-public-key", BOT_KEY_PUB]
-        # the plan installs this key itself (NMCI_WATCHER_PUBKEY); do not
+        # the plan installs this key itself (NMCI_WATCHER_PUBKEY_B64,
+        # base64 because the cli splits -e values on spaces); do not
         # depend on the reservation flow of the particular compose
         with open(BOT_KEY_PUB, encoding="utf-8") as f:
             pubkey = f.read().strip()
-        argv += ["-e", f"NMCI_WATCHER_PUBKEY={pubkey}"]
+        argv += [
+            "-e",
+            "NMCI_WATCHER_PUBKEY_B64=" + base64.b64encode(pubkey.encode()).decode(),
+        ]
     rc, out = run_cmd(argv, timeout=600, env=tf_env(token))
     m = UUID_RE.search(out)
     if rc != 0 or not m:

@@ -178,7 +178,15 @@ def test_tf_request_parses_uuid(monkeypatch, tmp_path):
         assert "--reserve" in argv
         assert "--no-wait" in argv
         assert str(pub) in argv  # --ssh-public-key
-        assert any(a.startswith("NMCI_WATCHER_PUBKEY=ssh-ed25519") for a in argv)
+        # base64 so the cli never sees the spaces inside the key
+        import base64 as b64
+
+        expected = (
+            "NMCI_WATCHER_PUBKEY_B64="
+            + b64.b64encode("ssh-ed25519 AAAAfake nmci-watcher".encode()).decode()
+        )
+        assert expected in argv
+        assert " " not in expected.split("=", 1)[1]
         return (
             0,
             "everything fine\nAPI request id: c1c1c1c1-2222-3333-4444-555555555555\n",
