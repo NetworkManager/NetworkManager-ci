@@ -158,7 +158,7 @@ def smoke(args, progress=None) -> Tuple[bool, str]:
         attempts_note = (
             f"the loop reported attempts={result['attempts']}"
             if result["attempts"] is not None
-            else "the verdict came from the script-00 result line"
+            else "the verdict came from the repro-loop result line"
         )
         if fail_mode:
             return (
