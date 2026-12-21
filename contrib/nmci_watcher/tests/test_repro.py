@@ -178,15 +178,14 @@ def test_tf_request_parses_uuid(monkeypatch, tmp_path):
         assert "--reserve" in argv
         assert "--no-wait" in argv
         assert str(pub) in argv  # --ssh-public-key
-        # base64 so the cli never sees the spaces inside the key
-        import base64 as b64
-
-        expected = (
-            "NMCI_WATCHER_PUBKEY_B64="
-            + b64.b64encode("ssh-ed25519 AAAAfake nmci-watcher".encode()).decode()
-        )
-        assert expected in argv
-        assert " " not in expected.split("=", 1)[1]
+        assert argv[argv.index("--plan") + 1] == "watcher-repro"
+        # the plan reads the env vars on the guest (lowercase names,
+        # values must not contain spaces - the CLI splits on them)
+        assert "nmci_repro_test=ipv6_x" in argv
+        assert "nmci_nm_copr=https://copr.example/x86_64/" in argv
+        for item in argv:
+            if item.startswith("nmci_"):
+                assert " " not in item.split("=", 1)[1]
         return (
             0,
             "everything fine\nAPI request id: c1c1c1c1-2222-3333-4444-555555555555\n",
@@ -194,8 +193,27 @@ def test_tf_request_parses_uuid(monkeypatch, tmp_path):
 
     monkeypatch.setattr(repro, "run_cmd", fake_run)
     assert (
-        repro.tf_request("token", "RHEL-10.2-updates-20261216.1")
+        repro.tf_request(
+            "token",
+            "RHEL-10.2-updates-20261216.1",
+            "ipv6_x",
+            nm_copr="https://copr.example/x86_64/",
+        )
         == "c1c1c1c1-2222-3333-4444-555555555555"
+    )
+
+
+def test_tf_request_without_copr_passes_no_copr_env(monkeypatch, tmp_path):
+    monkeypatch.setattr(repro, "BOT_KEY_PUB", "/nonexistent")
+
+    def fake_run(argv, timeout=120, env=None):
+        assert not [a for a in argv if a.startswith("nmci_nm_copr")]
+        assert "nmci_repro_test=t_x" in argv
+        return 0, "API request id: c1c1c1c1-2222-3333-4444-555555555555\n"
+
+    monkeypatch.setattr(repro, "run_cmd", fake_run)
+    assert repro.tf_request("token", "RHEL-10.2", "t_x") == (
+        "c1c1c1c1-2222-3333-4444-555555555555"
     )
 
 
@@ -208,7 +226,7 @@ def test_tf_request_cancels_when_cli_fails_after_submit(monkeypatch):
 
     monkeypatch.setattr(repro, "run_cmd", fake_run)
     try:
-        repro.tf_request("token", "RHEL-10.2")
+        repro.tf_request("token", "RHEL-10.2", "t_x")
         assert False, "should raise"
     except repro.ReproError as exc:
         assert "cancelled" in str(exc)
@@ -299,3 +317,319 @@ def test_read_token_from_file(tmp_path, monkeypatch):
     assert repro.read_token(str(tmp_path / "missing")) is None
     monkeypatch.setenv("TESTING_FARM_API_TOKEN", "envtok")
     assert repro.read_token() == "envtok"
+
+
+# ---------------------------------------------------------------------------
+# provisioning flow: everything below runs repro_test() end to end against
+# fakes (no network, no real Testing Farm) - these guard the "can it always
+# provision a machine" path: request argv, pipeline-log polling, verdict
+# parsing, keep-reserved vs cancel, stop and failure handling
+# ---------------------------------------------------------------------------
+
+UUID = "c1c1c1c1-2222-3333-4444-555555555555"
+
+
+class FakeTime:
+    """time module stand-in: sleep() advances the clock and the log."""
+
+    def __init__(self, initial="", chunks=()):
+        self.t = 1000.0
+        self.text = initial
+        self.chunks = list(chunks)
+
+    def time(self):
+        return self.t
+
+    def sleep(self, _seconds):
+        self.t += repro.POLL_SECONDS
+        if self.chunks:
+            self.text += self.chunks.pop(0)
+
+
+def _flow_patches(monkeypatch, ft, states=None, stop=None, kill_ssh=None):
+    monkeypatch.setattr(repro, "time", ft)
+    monkeypatch.setattr(repro, "read_token", lambda *a, **kw: "token")
+    monkeypatch.setattr(
+        repro,
+        "find_latest_failure",
+        lambda test, source: {
+            "project": "p1",
+            "project_name": "p-one",
+            "build_id": 2866,
+            "beaker_job": "1200657777",
+        },
+    )
+    monkeypatch.setattr(
+        repro,
+        "job_params",
+        lambda job: {
+            "compose": "RHEL-10.2-updates-20261216.1",
+            "nm_copr": "https://copr.example/x86_64/",
+        },
+    )
+    monkeypatch.setattr(repro, "resolve_compose", lambda token, wanted: wanted)
+    monkeypatch.setattr(repro, "tf_request", lambda *a, **kw: UUID)
+    states = list(states or ["running"])
+
+    def fake_status(token, request_id):
+        state = states.pop(0) if len(states) > 1 else states[0]
+        return {"state": state, "host": None, "stage": "", "output": "[]"}
+
+    monkeypatch.setattr(repro, "tf_status", fake_status)
+    monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: ft.text)
+    cancelled = []
+    monkeypatch.setattr(
+        repro, "tf_cancel", lambda token, request_id: cancelled.append(request_id)
+    )
+    if stop is not None:
+        monkeypatch.setattr(repro, "_stop_flag", lambda: None)  # not used here
+    if kill_ssh is not None:
+        monkeypatch.setattr(repro, "_kill_loop_over_ssh", lambda host: kill_ssh)
+    return cancelled
+
+
+def _args(tmp_path):
+    return type(
+        "Args",
+        (),
+        {
+            "source": str(tmp_path),
+            "verify_tls": True,
+            "state_dir": str(tmp_path),
+            "repo": "/tmp/repo",
+            "key_file": None,
+        },
+    )()
+
+
+PROVISIONING_LOG = (
+    "provisioning guest 10.30.85.62\n"
+    "primary address: 10.30.85.62\n"
+    "prepare task #1: packages on default-0\n"
+)
+
+
+def test_repro_test_reproduced(tmp_path, monkeypatch):
+    ft = FakeTime(
+        initial=PROVISIONING_LOG,
+        chunks=[
+            "SANITY_OK\nATTEMPT 1 passed\n",
+            "REPRO_RESULT attempts=1 (0 means the first run already failed)\n",
+        ],
+    )
+    cancelled = _flow_patches(monkeypatch, ft)
+    messages = []
+    result = repro.repro_test(
+        "ipv6_x", _args(tmp_path), progress=messages.append, stop=lambda: False
+    )
+    assert result["reproduced"] is True
+    assert result["attempts"] == 1
+    assert result["host"] == "10.30.85.62"
+    assert result["request_id"] == UUID
+    # the attempt progress streamed into the thread
+    assert any("ATTEMPT 1 passed" in m for m in messages)
+    assert any("REPRODUCED" in m for m in messages)
+    # machine stays reserved, request NOT cancelled
+    assert cancelled == []
+    import state
+
+    st = state.State(str(tmp_path / "state.json"))
+    reserved = st.get_reserved("ipv6_x")
+    assert reserved["host"] == "10.30.85.62"
+    assert reserved["request_id"] == UUID
+
+
+def test_repro_test_not_reproduced_cancels(tmp_path, monkeypatch):
+    ft = FakeTime(
+        initial=PROVISIONING_LOG,
+        chunks=[
+            "SANITY_OK\n",
+            "REPRO_RESULT attempts=10 (0 means the first run already failed)\n",
+        ],
+    )
+    cancelled = _flow_patches(monkeypatch, ft)
+    result = repro.repro_test(
+        "ipv6_x", _args(tmp_path), progress=None, stop=lambda: False
+    )
+    assert result["reproduced"] is False
+    assert result["attempts"] == 10
+    # not a reproduction -> the machine is released
+    assert cancelled == [UUID]
+    import state
+
+    assert state.State(str(tmp_path / "state.json")).get_reserved("ipv6_x") is None
+
+
+def test_repro_test_sanity_failed_cancels(tmp_path, monkeypatch):
+    ft = FakeTime(
+        initial=PROVISIONING_LOG,
+        chunks=["SANITY_FAILED: the testbed is broken, not the test\n"],
+    )
+    cancelled = _flow_patches(monkeypatch, ft)
+    try:
+        repro.repro_test("ipv6_x", _args(tmp_path), stop=lambda: False)
+        assert False, "should raise"
+    except repro.ReproError as exc:
+        assert "testbed" in str(exc)
+    assert cancelled == [UUID]
+
+
+def test_repro_test_provisioning_error_cancels(tmp_path, monkeypatch):
+    ft = FakeTime(initial="nothing useful yet\n")
+    cancelled = _flow_patches(monkeypatch, ft, states=["error", "error"])
+    try:
+        repro.repro_test("ipv6_x", _args(tmp_path), stop=lambda: False)
+        assert False, "should raise"
+    except repro.ReproError as exc:
+        assert "provisioning failed" in str(exc)
+    assert cancelled == [UUID]
+
+
+def test_repro_test_pipeline_died_mid_loop(tmp_path, monkeypatch):
+    # the request flips to error while the loop runs but no verdict ever
+    # appears: the 10 minute grace period passes and the request dies
+    ft = FakeTime(initial=PROVISIONING_LOG + "SANITY_OK\n")
+    cancelled = _flow_patches(monkeypatch, ft, states=["running", "error", "error"])
+    try:
+        repro.repro_test("ipv6_x", _args(tmp_path), stop=lambda: False)
+        assert False, "should raise"
+    except repro.ReproError as exc:
+        assert "without a verdict" in str(exc)
+        assert UUID in str(exc)  # artifacts link for the developer
+    assert cancelled == [UUID]
+
+
+def test_repro_test_stopped_during_provisioning(tmp_path, monkeypatch):
+    ft = FakeTime(initial="nothing useful yet\n")
+    cancelled = _flow_patches(monkeypatch, ft)
+    try:
+        repro.repro_test("ipv6_x", _args(tmp_path), stop=lambda: True)
+        assert False, "should raise"
+    except repro.analysis.Stopped as exc:
+        assert "cancelled" in str(exc)
+    assert cancelled == [UUID]
+
+
+def test_repro_test_stopped_during_loop_keeps_machine(tmp_path, monkeypatch):
+    calls = {"n": 0}
+
+    def stop():
+        calls["n"] += 1
+        return calls["n"] > 1  # let the first cycle provision the guest
+
+    ft = FakeTime(initial=PROVISIONING_LOG)
+    cancelled = _flow_patches(monkeypatch, ft, kill_ssh=True)
+    result = repro.repro_test("ipv6_x", _args(tmp_path), stop=stop)
+    assert result["reproduced"] is True  # keeps the machine reserved
+    assert result["conn_note"] and "stopped" in result["conn_note"]
+    assert cancelled == []
+    import state
+
+    assert state.State(str(tmp_path / "state.json")).get_reserved("ipv6_x") is not None
+
+
+def test_repro_test_verdict_from_result_line_fallback(tmp_path, monkeypatch):
+    # a runner that does not stream test output: the verdict must still
+    # be readable from the script-00 result line + reserve-system step
+    ft = FakeTime(
+        initial=PROVISIONING_LOG,
+        chunks=[
+            "00:00:02 pass /script-00 (on default-0) [1/1]\n",
+            "reserve-system\n",
+        ],
+    )
+    cancelled = _flow_patches(monkeypatch, ft)
+    result = repro.repro_test("ipv6_x", _args(tmp_path), stop=lambda: False)
+    assert result["reproduced"] is True
+    assert result["attempts"] is None
+    assert result["conn_note"] and "artifacts" in result["conn_note"]
+
+
+def test_parse_verdict_repro_error_marker():
+    watch = repro.PipelineWatch("abc")
+    watch.text = "REPRO_ERROR: nmci_repro_test is not set\n"
+    verdict = repro.parse_verdict(watch)
+    assert verdict["error"] and "nmci_repro_test" in verdict["error"]
+
+
+def test_pipeline_watch_returns_only_new_bytes(monkeypatch):
+    seq = iter(
+        ["first part\n", "first part\nsecond part\n", "first part\nsecond part\n"]
+    )
+    monkeypatch.setattr(
+        repro,
+        "tf_pipeline_log",
+        lambda request_id: next(seq, "first part\nsecond part\n"),
+    )
+    watch = repro.PipelineWatch("abc")
+    assert watch.poll() == "first part\n"
+    assert watch.poll() == "second part\n"
+    assert watch.text == "first part\nsecond part\n"
+    # nothing new -> empty poll
+    assert watch.poll() == ""
+
+
+def test_watcher_repro_plan_file_plumbs_the_verdict():
+    import pathlib
+
+    plan = (
+        pathlib.Path(__file__).resolve().parents[3] / "plan" / "watcher-repro.fmf"
+    ).read_text()
+    # the markers the bot parses
+    assert "REPRO_RESULT attempts=$a" in plan
+    assert "SANITY_FAILED" in plan
+    assert "$nmci_repro_test" in plan
+    assert "$nmci_nm_copr" in plan
+    # the bot key must stay committed (analyze needs it on the machine)
+    assert (
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF4ajG1xvM+GEkoCK2pgM98uGgQf9Vjzbf2Zz6XgSmDW"
+        in plan
+    )
+    # the testbed steps copied from the nightly (plan/main.fmf)
+    assert "prepare/vethsetup.sh check" in plan
+    assert "prepare/envsetup.sh setup first_test_setup" in plan
+    # the loop must fit the duration; the exit code is the fallback verdict
+    assert "duration: 3h" in plan
+    assert "exit 1" in plan and "exit 0" in plan
+
+
+def test_watcher_repro_plan_is_valid_tmt():
+    # guards against plan drift that TF only reveals when it is too late
+    # (a schema-invalid plan or a discover/execute conflict provisions
+    # NOTHING - the exact failure the rework fixed)
+    import pathlib
+    import shutil
+    import subprocess
+
+    if shutil.which("tmt") is None:
+        import pytest
+
+        pytest.skip("tmt not installed")
+    root = pathlib.Path(__file__).resolve().parents[3]
+    proc = subprocess.run(
+        [
+            "tmt",
+            "run",
+            "--dry",
+            "plans",
+            "--filter",
+            "name:^/plan/watcher-repro$",
+        ],
+        capture_output=True,
+        text=True,
+        cwd=root,
+        timeout=300,
+    )
+    out = proc.stdout + proc.stderr
+    # schema problems of OUR plan (the dcb plan has its own, unrelated warn)
+    bad = [
+        line
+        for line in out.splitlines()
+        if "not valid under any of the given schemas" in line
+        and "watcher-repro" in line
+    ]
+    assert not bad, bad
+    assert "Cannot append tests from execute" not in out
+    assert "Use either 'discover' or 'execute'" not in out
+    # the dry run must reach the provision step with our script as a test
+    assert "/plan/watcher-repro" in out

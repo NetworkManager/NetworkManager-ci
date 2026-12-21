@@ -31,7 +31,7 @@ short or long — both work.
 | `list` / `status` | what is currently failing or recurring, with verdicts |
 | `analyze <test>` | deep analysis: reports + git history (on the reserved machine with ssh, when one exists) → root cause + fix proposal |
 | `analyze and do MR for <test>` | same, plus a draft merge request for the proposed fix |
-| `repro <test>` | provisions a Testing Farm machine with the same compose and NM build as the failing nightly, runs the test in a loop; **the machine stays reserved** when it reproduces |
+| `repro <test>` | provisions a Testing Farm machine with the same compose and NM build as the failing nightly; the whole test loop runs IN the pipeline (`plan/watcher-repro.fmf`, `execute: script`) and **the machine stays reserved** when it reproduces |
 | `release <test>` | frees the machine a repro left reserved |
 | `make MR <test>` | draft MR from the fix the last analysis proposed |
 | `<test> is solved` | hides the finding until it fails 3 builds in a row again |
@@ -116,9 +116,29 @@ python3 contrib/nmci_watcher/watcher.py --source <stats URL> --stdout --no-llm
 | `~/.config/nmci-watcher/slack-bot-token` | bot token (`channels:history`) | reading commands |
 | `~/.config/nmci-watcher/slack-channel` | the channel id | — |
 | `~/.config/nmci-watcher/gitlab-token` | GitLab token (`api`) | draft MRs |
+| `~/.config/nmci-watcher/id_ed25519{,.pub}` | dedicated ssh key pair | root on the repro guests (the public key is committed in `plan/watcher-repro.fmf`) |
 
 The daily watcher also reads Jira credentials (`JIRA_EMAIL` +
 `JIRA_API_TOKEN`, scoped read-only) for ticket context — optional.
+
+## How repro works
+
+The `repro` command does NOT stream the test loop over ssh anymore (the
+envsetup renames the network devices and kills any long-lived
+connection). The loop lives in `plan/watcher-repro.fmf`: the same
+testbed preparation as the nightly (packages, the NM build from the
+nightly's copr repo, vethsetup, envsetup), then an inline
+`execute: script` runs the sanity pass and the test loop on the guest
+(tmt syncs the repo tree as `$TMT_TREE`, no clone step). The bot only
+submits the request with `-e nmci_repro_test=<test>` (lowercase names,
+no spaces in values) and offset-polls the raw pipeline log for the
+verdict: `REPRO_RESULT attempts=N` markers when the runner streams test
+output, otherwise the `script-00` result line (`pass` = the test failed
+= reproduced; the script exit code encodes it) — both paths are covered
+by tests, so a runner change cannot silently break provisioning. The
+bot's public key is installed by the plan itself, so `analyze` can ssh
+into the machine that `--reserve` holds after a reproduction.
+
 
 ## Safety rules
 

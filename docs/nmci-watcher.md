@@ -127,6 +127,34 @@ through the GitLab API (token with the `api` scope in
 robot never merges. For `nm_regression` it proposes a Jira/upstream report
 instead of a test edit.
 
+## Repro on Testing Farm
+
+`repro <test>` provisions a disposable machine with the same compose and
+NetworkManager build as the failing nightly and runs the test in a loop
+until it fails (up to 10 attempts). Since the rework the whole loop runs
+INSIDE the Testing Farm pipeline (`plan/watcher-repro.fmf`): a streamed ssh
+session cannot survive the envsetup network bounce (it renames the network
+devices), the tmt connect provision can. The plan carries the same testbed
+preparation as the nightly (packages, the NM build from the nightly's copr
+repo, vethsetup, envsetup, plus the bot's public ssh key), tmt syncs the
+repo tree to the guest as `$TMT_TREE` (no clone step, no discover step —
+the inline `execute: script` becomes the `script-00` test), and the script
+exit code encodes the verdict: `pass /script-00` = the test failed =
+reproduced, `fail` = cap reached, `2` = broken testbed (sanity `pass` run).
+
+The bot only submits the request — `-e nmci_repro_test=<test>`, `-e
+nmci_nm_copr=<url>` (lowercase names, no spaces in values; `when:`
+conditions in tmt 1.81 do not see environment variables, so the copr check
+lives in the script) — and offset-polls the raw pipeline log: the
+`SANITY_OK`/`ATTEMPT n passed`/`REPRO_RESULT attempts=N` markers when the
+runner streams test output, the `script-00` result line otherwise (both
+paths are unit-tested, a runner verbosity change cannot silently break
+provisioning). When the failure reproduces, `--reserve` holds the machine
+for `analyze` (ssh with the key from the plan); otherwise the request is
+cancelled. `stop` kills the loop over ssh so the machine stays reserved,
+or cancels the request during provisioning.
+
+
 ## Models (EnMaaS)
 
 Endpoint `https://api.enmaas.devshift.net/v1` (OpenAI compatible).

@@ -338,6 +338,8 @@ def _offer_mr(test: str, result: dict, args, reply) -> None:
 
 
 def _repro_summary(result: dict) -> str:
+    import repro
+
     if result["reproduced"]:
         count = (
             f"{result['attempts']} passing attempt(s)"
@@ -555,7 +557,8 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
             return
         reply(
             f"Reproducing `{cmd['test']}` on a disposable Testing Farm machine "
-            "(no Kerberos). This takes 20-60 minutes…"
+            "(no Kerberos). The whole test loop runs in the pipeline - this "
+            "takes 30-90 minutes…"
         )
         try:
             result = repro.repro_test(

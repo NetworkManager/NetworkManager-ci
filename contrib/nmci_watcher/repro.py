@@ -4,19 +4,25 @@ No Kerberos is involved anywhere: Testing Farm authenticates with an API
 token (``~/.config/nmci_watcher/testing-farm-token``), the Beaker job of the
 failing nightly is only READ (``bkr job-results`` works anonymously) to copy
 its compose and the NetworkManager copr repo, and the bot gets root ssh on
-the guest through ``--ssh-public-key``. The machine is always cancelled at
-the end, also when the reproduction fails halfway.
+the guest for the on-machine analysis through the public key committed in
+``plan/watcher-repro.fmf``.
 
-Flow: find the latest failing build in the cache -> read its Beaker job
-parameters (compose, NM_COPR) -> ``testing-farm request --reserve`` with
-``plan/watcher-repro`` (provision-only plan) -> ssh in, install the NM
-build the nightly used, clone NetworkManager-ci, run ``./test_run.sh <test>``
-in a loop until it fails (or a cap) -> report -> cancel the request.
+The whole test loop runs INSIDE the Testing Farm pipeline
+(``plan/watcher-repro.fmf``, ``execute: script``): a streamed ssh session
+cannot survive the envsetup network bounce, the tmt connect provision can.
+tmt syncs the repo tree to the guest as ``$TMT_TREE`` even without a
+discover step, so no clone happens either. The bot submits the request with
+``-e nmci_repro_test=<test>`` (and ``-e nmci_nm_copr=<url>`` when the
+nightly used a copr; values must not contain spaces) and then offset-polls
+the raw pipeline log: the script exit code decides the ``script-00`` result
+line (``pass`` = the test failed = reproduced) and the SANITY_OK /
+ATTEMPT / REPRO_RESULT markers carry the details. The machine is always
+cancelled at the end unless the failure reproduced - then ``--reserve``
+holds it for ``analyze``.
 """
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import re
@@ -36,11 +42,14 @@ TF_GIT_URL = "https://gitlab.freedesktop.org/NetworkManager/NetworkManager-ci.gi
 TF_GIT_REF = "vb/nmci-watcher"
 TF_PLAN = "watcher-repro"
 TF_API = "https://api.dev.testing-farm.io/v0.1"
-NMCI_URL = "https://github.com/NetworkManager/NetworkManager-ci.git"
 MAX_ATTEMPTS = 10
-PROVISION_TIMEOUT = 45 * 60
+# provisioning (until the pipeline reaches the guest) + prepare (packages,
+# NM copr, vethsetup, envsetup) + the sanity pass
+PROVISION_TIMEOUT = 90 * 60
+# the test loop itself: up to MAX_ATTEMPTS runs of the test, must fit the
+# 3h duration the plan sets for the inline execute script
+LOOP_TIMEOUT = 3 * 60 * 60
 TF_RESERVATION_MINUTES = 120
-SSH_TIMEOUT = 60 * 60
 POLL_SECONDS = 60
 ARTIFACTS_URL = "https://artifacts.redhat.testing.farm"
 # dedicated key pair for the repro machines, generated on the host:
@@ -175,7 +184,13 @@ def tf_env(token: str) -> Dict[str, str]:
     return {"TESTING_FARM_API_TOKEN": token}
 
 
-def tf_request(token: str, compose: str, arch: str = "x86_64") -> str:
+def tf_request(
+    token: str,
+    compose: str,
+    test: str,
+    nm_copr: Optional[str] = None,
+    arch: str = "x86_64",
+) -> str:
     argv = [
         tf_binary(),
         "request",
@@ -196,15 +211,12 @@ def tf_request(token: str, compose: str, arch: str = "x86_64") -> str:
     ]
     if os.path.exists(BOT_KEY_PUB):
         argv += ["--ssh-public-key", BOT_KEY_PUB]
-        # the plan installs this key itself (NMCI_WATCHER_PUBKEY_B64,
-        # base64 because the cli splits -e values on spaces); do not
-        # depend on the reservation flow of the particular compose
-        with open(BOT_KEY_PUB, encoding="utf-8") as f:
-            pubkey = f.read().strip()
-        argv += [
-            "-e",
-            "NMCI_WATCHER_PUBKEY_B64=" + base64.b64encode(pubkey.encode()).decode(),
-        ]
+    # the plan runs the test loop in the pipeline; the env values are read
+    # by the guest scripts (lowercase names - tmt lowercases the keys and
+    # the values must not contain spaces, the CLI splits on them)
+    argv += ["-e", f"nmci_repro_test={test}"]
+    if nm_copr:
+        argv += ["-e", f"nmci_nm_copr={nm_copr}"]
     rc, out = run_cmd(argv, timeout=600, env=tf_env(token))
     m = UUID_RE.search(out)
     if rc != 0 or not m:
@@ -286,8 +298,10 @@ def tf_machine_ready(request_id: str) -> bool:
     """True once the pipeline holds the machine in the reserved state.
 
     The reserve-system step is injected by --reserve and starts right
-    after the plan's own test finished - at that point guest setup,
-    envsetup and the test have all completed.
+    after the plan's own script finished - guest setup, envsetup, the
+    sanity pass and the whole test loop have all completed by then. It
+    is the pipeline-finished signal for the bot: the request state stays
+    "running" for as long as the reservation holds.
     """
     return "reserve-system" in tf_pipeline_log(request_id)
 
@@ -351,184 +365,103 @@ def _ssh_base_argv(host: str) -> List[str]:
     return argv
 
 
-def run_loop_detached(host, script, progress=None, stop=None, timeout=SSH_TIMEOUT):
-    """Start the test loop detached on the guest and poll its log.
-
-    The envsetup renames the network devices, which bounces the very
-    network the ssh session runs over - a single streamed session
-    cannot survive it. The loop therefore runs under nohup on the
-    guest and every poll is a fresh connection that simply retries
-    after a bounce.
-    """
-    log = "/var/tmp/repro.log"
-    start_cmd = (
-        "cat > /var/tmp/repro.sh; chmod +x /var/tmp/repro.sh; "
-        f"nohup bash /var/tmp/repro.sh > {log} 2>&1 & echo LOOP_STARTED"
-    )
-    _start_with_retries(host, start_cmd, script, progress=progress)
-    if progress:
-        progress(":hourglass: test loop started on the guest, polling…")
-    interesting = re.compile(r"ATTEMPT|REPRO_|SANITY_|error:|Error|ASSERT FAILED|Traceback")
-    deadline = time.time() + timeout
-    offset = 0
-    out = ""
-    while time.time() < deadline:
-        if stop and stop():
-            _ssh_attempt(
-                host,
-                "pkill -f repro.sh; true",
-                timeout=60,
-                progress=None,
-                stop=None,
-            )
-            out += "\nSTOPPED BY THE DEVELOPER\n"
-            return 137, out
-        time.sleep(POLL_SECONDS)
-        poll_cmd = f"tail -c +{offset + 1} {log} 2>/dev/null; echo __POLL_DONE__"
-        rc, new = _ssh_attempt(host, poll_cmd, timeout=120, progress=None, stop=None)
-        if "__POLL_DONE__" not in new:
-            # the poll failed (network still bouncing) - try again later
-            continue
-        new = new.split("__POLL_DONE__")[0]
-        offset += len(new.encode())
-        out += new
-        for line in new.splitlines():
-            if progress and interesting.search(line):
-                progress(line.strip()[:300])
-        if "REPRO_RESULT" in new:
-            return 0, out
-        if "REPRO_SCRIPT_STARTED" not in out:
-            # the log rotated or the loop died instantly
-            return rc, out
-    return 124, out + "\n(polling deadline exceeded)"
-
-
-def ssh_run(
-    host: str,
-    script: str,
-    timeout: int = SSH_TIMEOUT,
-    progress=None,
-    stop=None,
-):
-    """Run a short script on the guest as root (one ssh session)."""
-    return _ssh_attempt(host, "bash -s", timeout, progress, stop, stdin_data=script)
-
-
-def _ssh_attempt(host, command, timeout, progress, stop, stdin_data=None):
-    argv = _ssh_base_argv(host) + [command]
-    proc = subprocess.Popen(
-        argv,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    assert proc.stdin
-    if stdin_data is not None:
-        proc.stdin.write(stdin_data)
-    proc.stdin.close()
-    collected = []
-    stopped = False
-    for line in proc.stdout:
-        collected.append(line)
-        if progress and line.strip():
-            progress(line.strip()[:300])
-        if stop and stop():
-            stopped = True
-            proc.kill()
-            collected.append("STOPPED BY THE DEVELOPER\n")
-            break
-        if len(collected) > 5000:
-            collected = collected[-5000:]
-    rc = proc.wait(timeout=timeout)
-    if stopped:
-        return 137, "".join(collected)
-    return rc, "".join(collected)
-
-
-def _start_with_retries(host, start_cmd, script, progress=None, attempts: int = 3):
-    """Start the detached loop, retrying while the key may still install."""
-    last = ""
-    for attempt in range(1, attempts + 1):
-        rc, out = _ssh_attempt(
-            host,
-            start_cmd,
-            timeout=120,
-            progress=None,
-            stop=None,
-            stdin_data=script,
-        )
-        if "LOOP_STARTED" in out:
-            return out
-        last = out
-        if attempt < attempts and SSH_CONNECT_FAIL.search(out):
-            if progress:
-                progress(
-                    f":warning: cannot ssh into {host} yet (attempt {attempt}), "
-                    "the key may still be installing - retrying in 60s…"
-                )
-            time.sleep(60)
-    fail = SSH_CONNECT_FAIL.search(last)
-    raise ReproError(
-        f"could not start the test loop on `{host}` ("
-        + (fail.group(0) if fail else f"rc output: {last[-200:]!r}")
-        + ")"
-    )
-
-
-GUEST_SCRIPT = """
-echo REPRO_SCRIPT_STARTED
-set -x
-cat > /etc/yum.repos.d/nm-main.repo <<REPO
-[nm-main]
-name=NetworkManager main (debug)
-baseurl={nm_copr}
-enabled=1
-gpgcheck=0
-REPO
-dnf -y upgrade NetworkManager NetworkManager-libnm
-rpm -q NetworkManager
-if [ ! -d /root/NetworkManager-ci ]; then
-    git clone -q {nmci_url} /root/NetworkManager-ci
-fi
-cd /root/NetworkManager-ci
-
-# sanity first: the pass placeholder builds and validates the whole
-# testbed (veths, testeth0, dnsmasq); if it fails the machine cannot
-# run any test and the real test would produce a fake reproduction
-if ./test_run.sh pass; then
-    echo "SANITY_OK"
-else
-    echo "SANITY_FAILED: the testbed is broken, not the test"
-    journalctl -u NetworkManager --no-pager | tail -n 100
-    exit 0
-fi
-
-a=0
-while ./test_run.sh {test}; do
-    a=$((a+1))
-    echo "ATTEMPT $a passed"
-    [ $a -ge {max_attempts} ] && break
-done
-echo "REPRO_RESULT attempts=$a (0 means the first run already failed)"
-journalctl -u NetworkManager --no-pager | tail -n 150
-"""
-
-
-SSH_CONNECT_FAIL = re.compile(
-    r"Permission denied|Connection refused|No route to host|"
-    r"Connection timed out|Connection closed by remote host|Host key verification failed"
+VERDICT_RE = re.compile(r"REPRO_RESULT attempts=(\d+)")
+RESULT_LINE_RE = re.compile(r"\b(pass|fail) /script-00\b")
+# lines worth streaming into the Slack thread while the loop runs
+INTERESTING_RE = re.compile(
+    r"REPRO_|SANITY_|ATTEMPT \d+ passed|prepare task|provision.*error|fail /script"
 )
 
 
-def repro_test(test: str, args, progress=None, stop=None) -> dict:
-    """Provision a machine, run the test loop, and report.
+class PipelineWatch:
+    """Offset-poll the raw pipeline log of one request.
 
-    When the failure reproduces, the machine is left installed and
-    reserved (with the failed state on it) and remembered in the state,
-    so `analyze` can continue on it; otherwise it is released.
+    The log contains everything at TF's runner verbosity: the guest ip
+    while provisioning, prepare step summaries and - when the runner
+    streams test output - the SANITY_OK / ATTEMPT / REPRO_RESULT markers
+    the plan script prints. When it does not, the script-00 result line
+    ("pass /script-00" = reproduced) and the reserve-system step are
+    still there, the verdict is never dependent on live streaming.
+    """
+
+    def __init__(self, request_id: str):
+        self.request_id = request_id
+        self.offset = 0
+        self.text = ""
+
+    def poll(self) -> str:
+        """Fetch the log once, return only the new bytes as text."""
+        text = tf_pipeline_log(self.request_id)
+        if len(text.encode()) <= self.offset:
+            # the log is not append-only between polls in the worst
+            # case (re-fetch from scratch) - only grows in practice
+            return ""
+        new = text.encode()[self.offset :].decode(errors="replace")
+        self.offset = len(text.encode())
+        self.text = text
+        return new
+
+
+def parse_verdict(watch: PipelineWatch) -> Optional[dict]:
+    """The verdict from the log, or None while the loop still runs.
+
+    The markers are authoritative; the script-00 result line is the
+    fallback for runners that do not stream test output. The exit codes
+    of the plan script mean: 0 -> reproduced, 1 -> cap reached, 2 ->
+    broken testbed, 3 -> the bot did not pass the test name.
+    """
+    text = watch.text
+    m = VERDICT_RE.search(text)
+    if m:
+        attempts = int(m.group(1))
+        return {
+            "attempts": attempts,
+            "reproduced": attempts < MAX_ATTEMPTS,
+            "detail": None,
+        }
+    if "REPRO_ERROR" in text:
+        return {
+            "attempts": None,
+            "reproduced": False,
+            "error": "the plan script did not get nmci_repro_test "
+            "(bot bug, the request is cancelled)",
+        }
+    if "SANITY_FAILED" in text:
+        return {
+            "attempts": None,
+            "reproduced": False,
+            "error": "sanity run of 'pass' failed: the testbed on the "
+            "machine is broken, this is not a reproduction",
+        }
+    m = RESULT_LINE_RE.search(text)
+    if m and tf_machine_ready(watch.request_id):
+        # the loop has finished (reserve-system engaged) but no markers
+        # streamed into the log - the result line is all there is
+        reproduced = m.group(1) == "pass"
+        return {
+            "attempts": None,
+            "reproduced": reproduced,
+            "detail": "verdict read from the script-00 result line only "
+            "(test output did not stream into the pipeline log); details "
+            f"in the artifacts {ARTIFACTS_URL}/{watch.request_id}/",
+        }
+    return None
+
+
+def repro_test(test: str, args, progress=None, stop=None) -> dict:
+    """Provision a machine, run the test loop in the pipeline, and report.
+
+    The loop runs inside plan/watcher-repro (execute: script) - no ssh
+    survives the envsetup network bounce, the tmt connect provision
+    does. The bot only submits the request with the right environment
+    and offset-polls the pipeline log for the verdict. When the failure
+    reproduces, the machine is left installed and reserved (with the
+    failed state on it) and remembered in the state, so `analyze` can
+    continue on it; otherwise the request is cancelled.
     stop() returning True aborts: during provisioning the Testing Farm
-    request is cancelled, during the test loop the machine is kept.
+    request is cancelled, during the loop the loop is killed over ssh
+    (the bot key is installed by the plan's prepare) so the machine
+    stays reserved.
     """
     token = read_token()
     if not token:
@@ -556,147 +489,43 @@ def repro_test(test: str, args, progress=None, stop=None) -> dict:
         )
         progress(
             f":white_check_mark: provisioning {compose} x86_64 on Testing Farm{note} "
-            "(no Kerberos, API token only; takes 10-20 min)…"
+            "(no Kerberos, API token only) - the whole test loop now runs in "
+            "the pipeline, this takes 30-90 minutes…"
         )
-    request_id = tf_request(token, compose)
+    request_id = tf_request(token, compose, test, nm_copr=params["nm_copr"])
     if progress:
         progress(f":clock1: request {request_id} submitted, waiting for the machine…")
-    host = None
-    deadline = time.time() + PROVISION_TIMEOUT
-    last_stage = ""
     result = None
     try:
-        while time.time() < deadline:
-            if stop and stop():
-                tf_cancel(token, request_id)
-                raise analysis.Stopped(
-                    "stopped during provisioning; the Testing Farm request "
-                    "was cancelled"
-                )
-            status = tf_status(token, request_id)
-            if status["state"] in ("error", "failed"):
-                raise ReproError(
-                    f"provisioning failed: {status['output'] or status['state']}"
-                )
-            if status["stage"] and status["stage"] != last_stage:
-                last_stage = status["stage"]
-                if progress:
-                    progress(f":hourglass: {status['stage']}…")
-            # the guest ip only shows up in the pipeline log, and the
-            # machine is usable once the reserve-system step holds it
-            if not status["host"]:
-                status["host"] = tf_guest_from_log(request_id)
-            if status["host"] and tf_machine_ready(request_id):
-                host = status["host"]
-                break
-            if status["state"] == "complete" and not status["host"]:
-                raise ReproError(
-                    "the request finished without a machine "
-                    f"({status['output'] or 'no notes'})"
-                )
-            time.sleep(POLL_SECONDS)
-        if not host:
-            raise ReproError(
-                f"no machine after {PROVISION_TIMEOUT // 60} min, "
-                f"last status: {status['output'] or status['state']}"
-            )
-        if progress:
-            progress(
-                f":computer: machine ready: `root@{host}` — installing the NM build "
-                f"the nightly used and running `{test}` (up to {MAX_ATTEMPTS} attempts)…"
-            )
-        rc, out = run_loop_detached(
-            host,
-            GUEST_SCRIPT.format(
-                nm_copr=params["nm_copr"] or "",
-                nmci_url=NMCI_URL,
-                test=test,
-                max_attempts=MAX_ATTEMPTS,
-            ),
+        result = _watch_pipeline(
+            token,
+            request_id,
+            test,
+            failure,
+            params,
+            compose,
             progress=progress,
             stop=stop,
         )
-        if "STOPPED BY THE DEVELOPER" in out:
-            result = {
-                "test": test,
-                "project": failure["project_name"],
-                "build": failure["build_id"],
-                "compose": params["compose"],
-                "host": host,
-                "request_id": request_id,
-                "attempts": None,
-                "reproduced": True,
-                "conn_note": "stopped by the developer; the machine is kept "
-                "reserved with whatever state it is in",
-                "output_tail": out[-3000:],
-            }
-            if progress:
-                progress(":octagonal_sign: stopped; the machine stays reserved")
-            _keep_machine(args, result)
-            return result
-        if "REPRO_SCRIPT_STARTED" not in out:
-            # the script never ran: ssh could not log in at all (all
-            # retries failed) - this is a setup failure, not a reproduction
-            fail = SSH_CONNECT_FAIL.search(out)
-            raise ReproError(
-                f"could not ssh into the machine `{host}` ("
-                + (fail.group(0) if fail else "connection failed")
-                + ") - the Testing Farm request is cancelled. If this "
-                "keeps happening, the key in the plan's "
-                "NMCI_WATCHER_PUBKEY did not reach the guest."
-            )
-        m = re.search(r"REPRO_RESULT attempts=(\d+)", out)
-        passed_attempts = len(re.findall(r"ATTEMPT \d+ passed", out))
-        conn_note = None
-        if m:
-            attempts = int(m.group(1))
-            reproduced = attempts < MAX_ATTEMPTS
-        elif rc != 0 or passed_attempts > 0:
-            # the loop only ends by itself when the test fails; losing the
-            # connection mid-loop means the failing run broke the machine
-            attempts = passed_attempts
-            reproduced = True
-            conn_note = (
-                "the connection to the machine was lost during the test loop "
-                f"({passed_attempts} attempt(s) had passed before that) — the "
-                "failing run most likely took the machine's connectivity with "
-                "it. The machine is kept reserved in its post-failure state."
-            )
-        else:
-            attempts = None
-            reproduced = False
-            conn_note = "the run produced no result"
-        result = {
-            "test": test,
-            "project": failure["project_name"],
-            "build": failure["build_id"],
-            "compose": params["compose"],
-            "host": host,
-            "request_id": request_id,
-            "attempts": attempts,
-            "reproduced": reproduced,
-            "conn_note": conn_note,
-            "output_tail": out[-3000:],
-        }
         if progress:
             if result["reproduced"]:
                 count = (
-                    f"{attempts} passing attempt(s)"
-                    if attempts is not None
+                    f"{result['attempts']} passing attempt(s)"
+                    if result["attempts"] is not None
                     else "an unknown number of attempts"
                 )
-                progress(f":rotating_light: REPRODUCED after {count} on {host}")
+                progress(f":rotating_light: REPRODUCED after {count}")
             else:
-                progress(
-                    f":tada: could NOT reproduce in {MAX_ATTEMPTS} attempts on {host}"
-                )
-            if conn_note:
-                progress(f":warning: {conn_note}")
+                progress(f":tada: could NOT reproduce in {MAX_ATTEMPTS} attempts")
+            for note in (result.get("conn_note"), result.get("detail")):
+                if note:
+                    progress(f":warning: {note}")
         if result["reproduced"]:
-            progress(
-                f":warning: the machine stays reserved — say `analyze this` "
-                "to find the cause on it, or `release this` to free it."
-            )
+            if progress:
+                progress(
+                    f":warning: the machine `{result['host']}` stays reserved — say "
+                    "`analyze this` to find the cause on it, or `release this` to free it."
+                )
             _keep_machine(args, result)
         return result
     finally:
@@ -704,6 +533,120 @@ def repro_test(test: str, args, progress=None, stop=None) -> dict:
             tf_cancel(token, request_id)
             if progress:
                 progress(":recycle: Testing Farm request cancelled, machine released")
+
+
+def _watch_pipeline(
+    token, request_id, test, failure, params, compose, progress=None, stop=None
+) -> dict:
+    """Poll the request until the loop in the pipeline delivers a verdict."""
+    watch = PipelineWatch(request_id)
+    deadline = time.time() + PROVISION_TIMEOUT
+    host = None
+    last_stage = ""
+    finished_at = None
+    while time.time() < deadline:
+        if stop and stop():
+            if host and _kill_loop_over_ssh(host):
+                # the loop is killed, the plan script finishes on its
+                # own and --reserve keeps the machine for inspection
+                if progress:
+                    progress(
+                        ":octagonal_sign: stopped the test loop; the machine stays reserved"
+                    )
+                return {
+                    "test": test,
+                    "project": failure["project_name"],
+                    "build": failure["build_id"],
+                    "compose": params["compose"],
+                    "host": host,
+                    "request_id": request_id,
+                    "attempts": None,
+                    "reproduced": True,  # keeps the machine reserved
+                    "conn_note": "stopped by the developer; the machine is "
+                    "kept reserved with whatever state it is in",
+                    "output_tail": watch.text[-3000:],
+                }
+            raise analysis.Stopped(
+                "stopped during provisioning; the Testing Farm request " "was cancelled"
+            )
+        status = tf_status(token, request_id)
+        if status["stage"] and status["stage"] != last_stage:
+            last_stage = status["stage"]
+            if progress:
+                progress(f":hourglass: {status['stage']}…")
+        new = watch.poll()
+        if new:
+            for line in new.splitlines():
+                if progress and INTERESTING_RE.search(line):
+                    progress(line.strip()[:300])
+        if not host:
+            host = tf_guest_from_log(request_id)
+            if host:
+                if progress:
+                    progress(
+                        f":computer: machine ready: `root@{host}` — the pipeline "
+                        "is preparing the testbed (packages, NM build, veths)…"
+                    )
+                # provisioning + prepare are done, the loop phase (up to
+                # MAX_ATTEMPTS test runs) gets its own deadline
+                deadline = time.time() + LOOP_TIMEOUT
+        verdict = parse_verdict(watch)
+        if verdict:
+            if verdict.get("error"):
+                raise ReproError(verdict["error"])
+            return {
+                "test": test,
+                "project": failure["project_name"],
+                "build": failure["build_id"],
+                "compose": params["compose"],
+                "host": host,
+                "request_id": request_id,
+                "attempts": verdict["attempts"],
+                "reproduced": verdict["reproduced"],
+                "conn_note": verdict.get("detail"),
+                "output_tail": watch.text[-3000:],
+            }
+        if status["state"] in ("error", "failed") and not host:
+            raise ReproError(
+                f"provisioning failed: {status['output'] or status['state']}"
+            )
+        if status["state"] in ("error", "failed", "complete"):
+            # a failing script-00 (the "not reproduced" exit code) makes
+            # TF flip the request to error - that is a normal verdict
+            # path, not a crash. Give the log a grace period to catch up
+            # (marker-less runners need the result line + reserve-system
+            # which may lag the state flip), then give up.
+            if finished_at is None:
+                finished_at = time.time()
+            elif time.time() - finished_at > 10 * 60:
+                raise ReproError(
+                    "the pipeline finished without a verdict "
+                    f"({status['output'] or status['state']}) - the run most "
+                    "likely broke the machine. Details in "
+                    f"{ARTIFACTS_URL}/{request_id}/"
+                )
+        time.sleep(POLL_SECONDS)
+    raise ReproError(
+        "no verdict: the provisioning + test loop did not finish in time "
+        f"(last stage: {last_stage or 'provisioning'})"
+    )
+
+
+def _kill_loop_over_ssh(host: str) -> bool:
+    """Best-effort kill of the test loop so the machine stays reserved.
+
+    Only used for the developer's `stop`: the plan script then finishes
+    on its own and the --reserve step keeps the machine. Returns False
+    when ssh does not work (the key may not be in place yet or the
+    network is bouncing) - the caller cancels the request then.
+    """
+    if not host:
+        return False
+    rc, _ = run_cmd(
+        _ssh_base_argv(host) + ["pkill -f runtest.sh; true"],
+        timeout=60,
+    )
+    return rc == 0
 
 
 def _make_source(args):

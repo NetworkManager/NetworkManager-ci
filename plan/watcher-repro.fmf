@@ -1,21 +1,102 @@
-summary: Provision a disposable machine for the nmci watcher repro
+summary: Reproduce one failing NMCI test inside the Testing Farm pipeline
 description: |
     Provisioned and reserved by the nmci_watcher Slack bot (its "repro"
-    command). The plan installs the bot's public key (passed as the
-    NMCI_WATCHER_PUBKEY environment variable) so the bot can ssh in
-    regardless of what Testing Farm does with its own reservation keys,
-    runs the trivial 'pass' placeholder and lets the reservation hold
-    the machine for the bot. See contrib/nmci_watcher/repro.py.
+    command). The whole test loop runs IN the pipeline (execute: script,
+    no discover step - tmt still syncs the repo tree to the guest as
+    TMT_TREE): the tmt connect provision survives the envsetup network
+    bounce that kills any streamed ssh session. The bot passes
+    -e nmci_repro_test=<test> and, when the failing nightly used one,
+    -e nmci_nm_copr=<repo url>. Environment values must not contain
+    spaces (the CLI splits on them) and the names must be lowercase
+    (tmt lowercases environment keys on the guest). The verdict is
+    readable from the pipeline log even without test output streaming:
+    the script exit code decides the script-00 result line (pass = the
+    test failed = reproduced), SANITY_/ATTEMPT_/REPRO_RESULT lines carry
+    the details. The bot's public ssh key is installed during prepare so
+    "analyze" can work on the machine while --reserve holds it. See
+    contrib/nmci_watcher/repro.py.
+
+# the parent /plan node (plan/main.fmf) provides discover: how: fmf for
+# the ordinary test plans; this plan must NOT inherit it - the test is
+# defined inline in the execute step (execute: script) and tmt refuses to
+# mix the two ("Cannot append tests from execute to non-shell step")
+discover:
+    how: shell
 prepare:
-    - name: authorize the watcher bot key
+    # the same testbed as the nightly (plan/main.fmf): the tests expect
+    # veths, testeth0, dnsmasq, radvd etc. to be prepared
+    - name: packages
+      how: install
+      package:
+        - chkconfig
+        - dnsmasq
+        - tcpdump
+        - chrony
+        - bash-completion
+        - radvd
+        - wget
+        - git-core
+        - iproute
+        - NetworkManager
+    - name: install the NetworkManager build the failing nightly used
+      # no `when: nmci_nm_copr != ""` here: tmt 1.81 evaluates `when`
+      # against the fmf context only and never sees environment
+      # variables - the check must live inside the script
+      how: shell
+      script: |
+          if [ -n "$nmci_nm_copr" ]; then
+              printf '[nm-main]\nname=nm-main\nbaseurl=%s\nenabled=1\ngpgcheck=0\n' \
+                  "$nmci_nm_copr" > /etc/yum.repos.d/nm-main.repo
+              dnf -y upgrade NetworkManager NetworkManager-libnm
+              systemctl restart NetworkManager
+          fi
+          rpm -q NetworkManager
+    - name: authorize the watcher bot key (for on-machine analyze)
       how: shell
       script: |
           mkdir -p /root/.ssh && chmod 700 /root/.ssh
-          key=$(echo "$NMCI_WATCHER_PUBKEY_B64" | base64 -d)
+          key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF4ajG1xvM+GEkoCK2pgM98uGgQf9Vjzbf2Zz6XgSmDW nmci-watcher'
           grep -qF "$key" /root/.ssh/authorized_keys 2>/dev/null || echo "$key" >> /root/.ssh/authorized_keys
           chmod 600 /root/.ssh/authorized_keys
-discover:
-    how: fmf
-    filter: name:/tests/pass
+    - name: vethsetup
+      how: shell
+      script:
+        - bash prepare/vethsetup.sh check
+    - name: envsetup
+      how: shell
+      script:
+        - bash prepare/envsetup.sh setup first_test_setup
 execute:
-    how: tmt
+    # the loop can run for hours (up to 10 attempts of the test); the
+    # default 1h duration for inline execute scripts is too short
+    duration: 3h
+    script: |
+        cd "$TMT_TREE"
+        if [ -z "$nmci_repro_test" ]; then
+            echo "REPRO_ERROR: nmci_repro_test is not set"
+            exit 3
+        fi
+        # sanity first: the pass placeholder builds and validates the
+        # whole testbed; if it fails the machine cannot run any test
+        # and the requested test would produce a fake reproduction
+        if ! ./run/runtest.sh pass; then
+            echo "SANITY_FAILED: the testbed is broken, not the test"
+            journalctl -u NetworkManager --no-pager | tail -n 100
+            exit 2
+        fi
+        echo "SANITY_OK"
+        a=0
+        while ./run/runtest.sh "$nmci_repro_test"; do
+            a=$((a+1))
+            echo "ATTEMPT $a passed"
+            [ "$a" -ge "${nmci_repro_max_attempts:-10}" ] && break
+        done
+        echo "REPRO_RESULT attempts=$a (0 means the first run already failed)"
+        journalctl -u NetworkManager --no-pager | tail -n 150
+        # the exit code is the verdict for the bot: 0 -> script-00
+        # "pass" = the test failed = reproduced, 1 -> cap reached =
+        # not reproduced in the given number of attempts
+        if [ "$a" -ge "${nmci_repro_max_attempts:-10}" ]; then
+            exit 1
+        fi
+        exit 0
