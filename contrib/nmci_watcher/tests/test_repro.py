@@ -263,24 +263,16 @@ def test_tf_status_parses_state_host_and_stage(monkeypatch):
     assert status["stage"] == "pipeline/testing"
 
 
-def test_tf_guest_from_log_and_ready(monkeypatch):
+def test_tf_guest_from_log(monkeypatch):
     log = """
     [14:42] provisioning guest 10.30.85.62
     [14:53] duration deadline: 356400 seconds
     [14:53] execute task #2: default-1 on default-0
-    [14:53] /default-1/testing-farm/reserve-system
     """
     monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: log)
     assert repro.tf_guest_from_log("abc") == "10.30.85.62"
-    assert repro.tf_pipeline_finished("abc") is False
-    # the reserve-system NAME appears from the very start (the request
-    # JSON is echoed into the log) - only the tmt summary means "done"
-    log_with_summary = log + "\ntotal: 2 tests passed\n"
-    monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: log_with_summary)
-    assert repro.tf_pipeline_finished("abc") is True
     monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: "nothing here")
     assert repro.tf_guest_from_log("abc") is None
-    assert repro.tf_pipeline_finished("abc") is False
 
 
 def test_resolve_compose(monkeypatch):
@@ -534,13 +526,12 @@ def test_repro_test_stopped_during_loop_keeps_machine(tmp_path, monkeypatch):
 
 
 def test_repro_test_verdict_from_result_line_fallback(tmp_path, monkeypatch):
-    # a runner that does not stream test output: the verdict must still
-    # be readable from the repro-loop result line + the tmt summary
+    # the real TF runner streams no test output (-v): the verdict comes
+    # from the guest-prefixed result line alone
     ft = FakeTime(
         initial=PROVISIONING_LOG,
         chunks=[
-            "00:00:02 pass /repro-loop (on default-0) [1/1]\n",
-            "total: 2 tests passed\n",
+            "00:00:06 pass /default-0/repro-loop (on default-0) [1/1]\n",
         ],
     )
     cancelled = _flow_patches(monkeypatch, ft)
@@ -714,8 +705,30 @@ def test_parse_verdict_ignores_the_script_source_in_the_log(monkeypatch):
     # the plan source after the de-literalization pass - still no match
     watch.text += '        echo "REPRO""_RESULT attempts=1 reproduced=yes"\n'
     assert repro.parse_verdict(watch) is None
-    # the real output arrives only when the test actually runs
+    # a marker-streaming runner: stdout lines carry the full verdict
     watch.text += "stdout: REPRO_RESULT attempts=2 reproduced=no\n"
     verdict = repro.parse_verdict(watch)
     assert verdict["attempts"] == 2
+    assert verdict["reproduced"] is False
+
+
+def test_parse_verdict_from_the_guest_prefixed_result_line(monkeypatch):
+    # the real TF runner is only -v: no test stdout ever streams, the
+    # verdict comes from the result line alone - guest-prefixed test
+    # name, no waiting for the tmt summary (the --reserve hold delays
+    # it by the whole 2h reservation)
+    watch = repro.PipelineWatch("abc")
+    watch.text = (
+        "    shell test (/repro-loop, execute stays how: tmt): a streamed ssh\n"
+        "        duration deadline: 10800 seconds, at 21:06:26 2026-12-21 UTC\n"
+        "            00:00:06 pass /default-0/repro-loop (on default-0) [1/1]\n"
+    )
+    monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: watch.text)
+    verdict = repro.parse_verdict(watch)
+    assert verdict["attempts"] is None
+    assert verdict["reproduced"] is True
+    assert "artifacts" in verdict["detail"]
+    # not reproduced = the fail result line
+    watch.text = watch.text.replace("pass /default-0", "fail /default-0")
+    verdict = repro.parse_verdict(watch)
     assert verdict["reproduced"] is False

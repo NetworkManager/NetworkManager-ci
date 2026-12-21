@@ -141,12 +141,13 @@ phase for `--reserve` and tmt 1.81 forbids mixing that with
 execute-defined tests (the request then provisions nothing). The bot
 only submits the request with `-e nmci_repro_test=<test>` (lowercase
 names, no spaces in values) and offset-polls the raw pipeline log for
-the verdict: `REPRO_RESULT attempts=N` markers when the runner streams
-test output, otherwise the `repro-loop` result line (`pass` = the test
-failed = reproduced; the script exit code encodes it) — both paths are
-covered by tests (including a dry-run simulation of the TF reserve
-injection), so a runner or plan change cannot silently break
-provisioning. The bot's public key is installed by the plan itself, so
+the verdict. The TF runner invokes tmt with `-v` only, so test stdout
+does NOT stream: the verdict comes from the guest-prefixed result
+line (`00:00:06 pass /default-0/repro-loop` — the script exit code
+encodes it: pass = the test failed = reproduced); marker parsing stays
+for runners that do stream. Both paths are covered by tests (including
+a dry-run simulation of the TF reserve injection), so a runner or plan
+change cannot silently break provisioning. The bot's public key is installed by the plan itself, so
 `analyze` can ssh into the machine that `--reserve` holds after a
 reproduction.
 

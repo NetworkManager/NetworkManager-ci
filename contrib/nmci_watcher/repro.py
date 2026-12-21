@@ -299,18 +299,6 @@ def tf_guest_from_log(request_id: str) -> Optional[str]:
     return collections.Counter(ips).most_common(1)[0][0]
 
 
-def tf_pipeline_finished(request_id: str) -> bool:
-    """True once the tmt run printed its summary - the run is over.
-
-    The --reserve hold starts right after it, so a "running" request
-    state at that point means the machine is being held. Matching the
-    reserve-system test NAME does not work: the request JSON (with the
-    injected discover phase) is echoed into the log from the very
-    beginning.
-    """
-    return bool(TOTAL_LINE_RE.search(tf_pipeline_log(request_id)))
-
-
 def tf_cancel(token: str, request_id: str) -> None:
     run_cmd([tf_binary(), "cancel", request_id], timeout=120, env=tf_env(token))
 
@@ -371,11 +359,12 @@ def _ssh_base_argv(host: str) -> List[str]:
 
 
 VERDICT_RE = re.compile(r"REPRO_RESULT attempts=(\d+)(?:\s+reproduced=(yes|no))?")
-# the result line carries a tmt duration stamp ("00:00:02 pass /repro-loop")
-# - the bare "pass /repro-loop" also appears in the plan source and its
-# comments, which the pipeline log streams verbatim
-RESULT_LINE_RE = re.compile(r"\d{2}:\d{2}:\d{2} (pass|fail) /repro-loop\b")
-TOTAL_LINE_RE = re.compile(r"total: \d+ tests? (passed|failed|error)")
+# the result line carries a tmt duration stamp and the guest-prefixed
+# test name ("00:00:06 pass /default-0/repro-loop") - the bare name also
+# appears in the plan source and its comments, which the pipeline log
+# streams verbatim. The TF runner is only -v (no test stdout streams),
+# so this line is the PRIMARY verdict source, not a fallback.
+RESULT_LINE_RE = re.compile(r"\d{2}:\d{2}:\d{2} (pass|fail) /\S*repro-loop\b")
 # lines worth streaming into the Slack thread while the loop runs; the
 # patterns are deliberately narrow - the log also contains the whole
 # plan description and the rendered script text
@@ -474,16 +463,20 @@ def parse_verdict(watch: PipelineWatch) -> Optional[dict]:
             "machine is broken, this is not a reproduction",
         }
     m = RESULT_LINE_RE.search(text)
-    if m and tf_pipeline_finished(watch.request_id):
-        # the loop has finished (the tmt summary is in the log) but no
-        # markers streamed into it - the result line is all there is
+    if m:
+        # the result line only exists once the test finished - no need
+        # to wait for the tmt summary (the --reserve hold delays it by
+        # the whole reservation). Test stdout does not stream at the
+        # runner's -v verbosity, so the exit-code verdict is all the
+        # log carries: pass = the test failed = reproduced, fail = cap
+        # reached OR a broken testbed (the artifacts tell which).
         reproduced = m.group(1) == "pass"
         return {
             "attempts": None,
             "reproduced": reproduced,
-            "detail": "verdict read from the repro-loop result line only "
-            "(test output did not stream into the pipeline log); details "
-            f"in the artifacts {ARTIFACTS_URL}/{watch.request_id}/",
+            "detail": "verdict read from the repro-loop result line "
+            "(the runner does not stream test output); details in the "
+            f"artifacts {ARTIFACTS_URL}/{watch.request_id}/",
         }
     return None
 

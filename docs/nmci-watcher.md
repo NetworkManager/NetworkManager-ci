@@ -153,7 +153,11 @@ lives in the script) — and offset-polls the raw pipeline log: the
 runner streams test output, the `repro-loop` result line otherwise (both
 paths are unit-tested, and the plan validation test simulates the TF
 reserve injection, so a runner or plan change cannot silently break
-provisioning). When the failure reproduces, `--reserve` holds the machine
+provisioning). The TF runner invokes tmt with `-v` only — test stdout
+does not stream, the guest-prefixed result line is the verdict (the
+markers end up in the artifacts' testout.log); the reservation hold
+runs INSIDE the pipeline (the reserve-system test sleeps the reserved
+time before the tmt summary). When the failure reproduces, `--reserve` holds the machine
 for `analyze` (ssh with the key from the plan); otherwise the request is
 cancelled. `stop` kills the loop over ssh so the machine stays reserved,
 or cancels the request during provisioning.
