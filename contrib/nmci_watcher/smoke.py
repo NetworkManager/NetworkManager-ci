@@ -135,15 +135,19 @@ def smoke(args, progress=None) -> Tuple[bool, str]:
                 f"expected {expected_attempts}x - the loop or the verdict "
                 f"parsing is off. {ssh_note}. Details: {artifacts}",
             )
-        if fail_mode and not repro.tf_machine_ready(request_id):
+        if fail_mode:
             # the whole point of a reproduction is that --reserve holds
-            # the machine for `analyze` afterwards
-            return (
-                False,
-                f":rotating_light: {head}: verdict OK but the machine is NOT "
-                "held in the reserved state - `analyze` would have nothing "
-                f"to work on. {ssh_note}. Details: {artifacts}",
-            )
+            # the machine for `analyze` afterwards: the pipeline is done
+            # at this point, so a "running" request state = held machine
+            status = repro.tf_status(token, request_id)
+            if status["state"] != "running":
+                return (
+                    False,
+                    f":rotating_light: {head}: verdict OK but the machine is NOT "
+                    f"held in the reserved state (request {status['state']}) - "
+                    "`analyze` would have nothing "
+                    f"to work on. {ssh_note}. Details: {artifacts}",
+                )
         if not ssh_ok:
             return (
                 False,

@@ -272,10 +272,15 @@ def test_tf_guest_from_log_and_ready(monkeypatch):
     """
     monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: log)
     assert repro.tf_guest_from_log("abc") == "10.30.85.62"
-    assert repro.tf_machine_ready("abc") is True
+    assert repro.tf_pipeline_finished("abc") is False
+    # the reserve-system NAME appears from the very start (the request
+    # JSON is echoed into the log) - only the tmt summary means "done"
+    log_with_summary = log + "\ntotal: 2 tests passed\n"
+    monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: log_with_summary)
+    assert repro.tf_pipeline_finished("abc") is True
     monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: "nothing here")
     assert repro.tf_guest_from_log("abc") is None
-    assert repro.tf_machine_ready("abc") is False
+    assert repro.tf_pipeline_finished("abc") is False
 
 
 def test_resolve_compose(monkeypatch):
@@ -530,12 +535,12 @@ def test_repro_test_stopped_during_loop_keeps_machine(tmp_path, monkeypatch):
 
 def test_repro_test_verdict_from_result_line_fallback(tmp_path, monkeypatch):
     # a runner that does not stream test output: the verdict must still
-    # be readable from the repro-loop result line + reserve-system step
+    # be readable from the repro-loop result line + the tmt summary
     ft = FakeTime(
         initial=PROVISIONING_LOG,
         chunks=[
             "00:00:02 pass /repro-loop (on default-0) [1/1]\n",
-            "reserve-system\n",
+            "total: 2 tests passed\n",
         ],
     )
     cancelled = _flow_patches(monkeypatch, ft)
@@ -578,9 +583,12 @@ def test_watcher_repro_plan_file_plumbs_the_verdict():
     # the loop is a discover shell test (TF injects its own discover
     # phase for --reserve; tests in the execute step cannot coexist)
     assert "name: repro-loop" in plan
-    # the markers the bot parses
-    assert "REPRO_RESULT attempts=$a reproduced=$rep" in plan
-    assert "SANITY_FAILED" in plan
+    # the markers the bot parses (echoed string-split so the plan source
+    # never contains the literal the parser looks for)
+    assert 'echo "REPRO""_RESULT attempts=$a reproduced=$rep"' in plan
+    assert 'echo "SANITY""_FAILED: the testbed is broken, not the test"' in plan
+    assert 'echo "SANITY""_OK"' in plan
+    assert 'echo "REPRO""_ERROR: nmci_repro_test is not set"' in plan
     assert "$nmci_repro_test" in plan
     assert "$nmci_nm_copr" in plan
     # the bot key must stay committed (analyze needs it on the machine)
@@ -681,3 +689,33 @@ def test_watcher_repro_plan_survives_the_tf_reserve_injection():
     )
     assert "Use either 'discover' or 'execute'" not in out
     assert "Cannot append tests from execute" not in out
+
+
+def test_parse_verdict_ignores_the_script_source_in_the_log(monkeypatch):
+    # real excerpt from a failed live run: the TF runner streams the
+    # plan description, the request JSON and the rendered script source
+    # (with escaped quotes/newlines) into the pipeline log - the verdict
+    # must come only from the actual test output
+    watch = repro.PipelineWatch("abc")
+    watch.text = (
+        "    shell test (/repro-loop, execute stays how: tmt): a streamed ssh\n"
+        "      name: repro-loop\n"
+        "        duration 3h\n"
+        '        test: "cd \\"$TMT_TREE\\"\\nif [ -z \\"pass\\" ]; then\\n'
+        '    echo \\"REPRO_ERROR: nmci_repro_test is not set\\"\\n'
+        '        \\   echo \\"REPRO_RESULT attempts=1 reproduced=yes\\"\\n'
+        "bot: 0 ->\\n# pass = the test failed = reproduced, 1 ->\\n"
+        '    echo \\"SANITY_FAILED: the testbed is broken, not the test\\"\\n'
+        "00:00:02 pass /repro-loop (on default-0) [1/1]\n"
+    )
+    monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: watch.text)
+    # no test output yet - nothing above may be parsed as a verdict
+    assert repro.parse_verdict(watch) is None
+    # the plan source after the de-literalization pass - still no match
+    watch.text += '        echo "REPRO""_RESULT attempts=1 reproduced=yes"\n'
+    assert repro.parse_verdict(watch) is None
+    # the real output arrives only when the test actually runs
+    watch.text += "stdout: REPRO_RESULT attempts=2 reproduced=no\n"
+    verdict = repro.parse_verdict(watch)
+    assert verdict["attempts"] == 2
+    assert verdict["reproduced"] is False

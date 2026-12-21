@@ -77,33 +77,36 @@ discover:
           test: |
             cd "$TMT_TREE"
             if [ -z "$nmci_repro_test" ]; then
-                echo "REPRO_ERROR: nmci_repro_test is not set"
+                echo "REPRO""_ERROR: nmci_repro_test is not set"
                 exit 3
             fi
             # sanity first: the pass placeholder builds and validates the
             # whole testbed; if it fails the machine cannot run any test
             # and the requested test would produce a fake reproduction
             if ! ./run/runtest.sh pass; then
-                echo "SANITY_FAILED: the testbed is broken, not the test"
+                echo "SANITY""_FAILED: the testbed is broken, not the test"
                 journalctl -u NetworkManager --no-pager | tail -n 100
                 exit 2
             fi
-            echo "SANITY_OK"
+            echo "SANITY""_OK"
+            # NOTE: all markers are echoed as "REPRO""_RESULT" etc. - the
+            # pipeline log streams the script text at high verbosity and
+            # the bot must never parse the source as a verdict
             # deterministic failure mode for the TF integration smoke test
             # (smoke.py --mode fail): one passing attempt, then a failure
             # verdict - exercises the REPRODUCED path (the markers, exit
             # code 0 -> the repro-loop result line, the --reserve hold)
             # without needing a real bug and without the production bot
             if [ "$nmci_repro_test" = "smoke-fail" ]; then
-                echo "ATTEMPT 1 passed"
-                echo "REPRO_RESULT attempts=1 reproduced=yes"
+                echo "ATTEMPT 1"" passed"
+                echo "REPRO""_RESULT attempts=1 reproduced=yes"
                 journalctl -u NetworkManager --no-pager | tail -n 150
                 exit 0
             fi
             a=0
             while ./run/runtest.sh "$nmci_repro_test"; do
                 a=$((a+1))
-                echo "ATTEMPT $a passed"
+                echo "ATTEMPT $a"" passed"
                 [ "$a" -ge "${nmci_repro_max_attempts:-10}" ] && break
             done
             if [ "$a" -ge "${nmci_repro_max_attempts:-10}" ]; then
@@ -113,11 +116,11 @@ discover:
             fi
             # $a == 0 means the first run already failed; the bot parses this
             # line (both keys on one line) as the authoritative verdict
-            echo "REPRO_RESULT attempts=$a reproduced=$rep"
+            echo "REPRO""_RESULT attempts=$a reproduced=$rep"
             journalctl -u NetworkManager --no-pager | tail -n 150
-            # the exit code is the fallback verdict for the bot: 0 ->
-            # "pass /repro-loop" = the test failed = reproduced, 1 ->
-            # cap reached = not reproduced in the given attempts
+            # the exit code is the fallback verdict for the bot: 0 =
+            # pass = the test failed = reproduced, 1 = cap reached =
+            # not reproduced in the given attempts
             [ "$rep" = no ] && exit 1
             exit 0
 execute:

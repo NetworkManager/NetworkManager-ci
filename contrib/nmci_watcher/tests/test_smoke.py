@@ -249,8 +249,10 @@ def test_smoke_fail_mode_ok(monkeypatch):
     monkeypatch.setattr(
         smoke, "probe_ssh", lambda host, progress=None: (True, "ssh OK")
     )
-    # the --reserve hold must keep the machine for `analyze`
-    monkeypatch.setattr(repro, "tf_machine_ready", lambda request_id: True)
+    # pipeline done + request still running = the --reserve hold works
+    monkeypatch.setattr(
+        repro, "tf_status", lambda token, request_id: {"state": "running"}
+    )
     monkeypatch.setattr(repro, "tf_cancel", lambda t, r: None)
     ok, msg = smoke.smoke(_args(None, mode="fail"))
     assert ok, msg
@@ -279,7 +281,10 @@ def test_smoke_fail_mode_fails_when_not_reserved(monkeypatch):
     monkeypatch.setattr(
         smoke, "probe_ssh", lambda host, progress=None: (True, "ssh OK")
     )
-    monkeypatch.setattr(repro, "tf_machine_ready", lambda request_id: False)
+    # request already finished = the machine was not held for `analyze`
+    monkeypatch.setattr(
+        repro, "tf_status", lambda token, request_id: {"state": "complete"}
+    )
     monkeypatch.setattr(repro, "tf_cancel", lambda t, r: None)
     ok, msg = smoke.smoke(_args(None, mode="fail"))
     assert not ok

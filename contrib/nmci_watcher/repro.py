@@ -299,16 +299,16 @@ def tf_guest_from_log(request_id: str) -> Optional[str]:
     return collections.Counter(ips).most_common(1)[0][0]
 
 
-def tf_machine_ready(request_id: str) -> bool:
-    """True once the pipeline holds the machine in the reserved state.
+def tf_pipeline_finished(request_id: str) -> bool:
+    """True once the tmt run printed its summary - the run is over.
 
-    The reserve-system step is injected by --reserve and starts right
-    after the plan's own script finished - guest setup, envsetup, the
-    sanity pass and the whole test loop have all completed by then. It
-    is the pipeline-finished signal for the bot: the request state stays
-    "running" for as long as the reservation holds.
+    The --reserve hold starts right after it, so a "running" request
+    state at that point means the machine is being held. Matching the
+    reserve-system test NAME does not work: the request JSON (with the
+    injected discover phase) is echoed into the log from the very
+    beginning.
     """
-    return "reserve-system" in tf_pipeline_log(request_id)
+    return bool(TOTAL_LINE_RE.search(tf_pipeline_log(request_id)))
 
 
 def tf_cancel(token: str, request_id: str) -> None:
@@ -371,10 +371,17 @@ def _ssh_base_argv(host: str) -> List[str]:
 
 
 VERDICT_RE = re.compile(r"REPRO_RESULT attempts=(\d+)(?:\s+reproduced=(yes|no))?")
-RESULT_LINE_RE = re.compile(r"\b(pass|fail) /repro-loop\b")
-# lines worth streaming into the Slack thread while the loop runs
+# the result line carries a tmt duration stamp ("00:00:02 pass /repro-loop")
+# - the bare "pass /repro-loop" also appears in the plan source and its
+# comments, which the pipeline log streams verbatim
+RESULT_LINE_RE = re.compile(r"\d{2}:\d{2}:\d{2} (pass|fail) /repro-loop\b")
+TOTAL_LINE_RE = re.compile(r"total: \d+ tests? (passed|failed|error)")
+# lines worth streaming into the Slack thread while the loop runs; the
+# patterns are deliberately narrow - the log also contains the whole
+# plan description and the rendered script text
 INTERESTING_RE = re.compile(
-    r"REPRO_|SANITY_|ATTEMPT \d+ passed|prepare task|provision.*error|/repro-loop"
+    r"REPRO_RESULT attempts=|REPRO_ERROR: |SANITY_OK|SANITY_FAILED: "
+    r"|ATTEMPT \d+ passed"
 )
 
 
@@ -407,6 +414,27 @@ class PipelineWatch:
         return new
 
 
+def _output_lines(text: str):
+    """Lines that can carry actual test output.
+
+    The TF runner streams the whole plan into the pipeline log: the
+    description, the request JSON and the rendered script source (long
+    lines with escaped quotes and newlines). Markers must never be
+    parsed out of those - the script echoes every marker it later
+    prints. Two defenses work together: the plan echoes the markers
+    string-split ("REPRO""_RESULT") so its source never contains the
+    literal, and source-looking lines are dropped here.
+    """
+    for line in text.splitlines():
+        if "\\n" in line or '\\"' in line:
+            # escaped one-liners: the request JSON, the rendered script
+            continue
+        stripped = line.strip()
+        if stripped.startswith(("echo ", "#", "test:", "script:")):
+            continue
+        yield line
+
+
 def parse_verdict(watch: PipelineWatch) -> Optional[dict]:
     """The verdict from the log, or None while the loop still runs.
 
@@ -415,7 +443,7 @@ def parse_verdict(watch: PipelineWatch) -> Optional[dict]:
     of the plan script mean: 0 -> reproduced, 1 -> cap reached, 2 ->
     broken testbed, 3 -> the bot did not pass the test name.
     """
-    text = watch.text
+    text = "\n".join(_output_lines(watch.text))
     m = VERDICT_RE.search(text)
     if m:
         attempts = int(m.group(1))
@@ -446,9 +474,9 @@ def parse_verdict(watch: PipelineWatch) -> Optional[dict]:
             "machine is broken, this is not a reproduction",
         }
     m = RESULT_LINE_RE.search(text)
-    if m and tf_machine_ready(watch.request_id):
-        # the loop has finished (reserve-system engaged) but no markers
-        # streamed into the log - the result line is all there is
+    if m and tf_pipeline_finished(watch.request_id):
+        # the loop has finished (the tmt summary is in the log) but no
+        # markers streamed into it - the result line is all there is
         reproduced = m.group(1) == "pass"
         return {
             "attempts": None,
