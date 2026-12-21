@@ -368,9 +368,10 @@ def run_loop_detached(host, script, progress=None, stop=None, timeout=SSH_TIMEOU
     _start_with_retries(host, start_cmd, script, progress=progress)
     if progress:
         progress(":hourglass: test loop started on the guest, polling…")
-    interesting = re.compile(r"ATTEMPT|REPRO_|error:|Error|ASSERT FAILED|Traceback")
+    interesting = re.compile(r"ATTEMPT|REPRO_|SANITY_|error:|Error|ASSERT FAILED|Traceback")
     deadline = time.time() + timeout
     offset = 0
+    out = ""
     while time.time() < deadline:
         if stop and stop():
             _ssh_attempt(
@@ -491,6 +492,18 @@ if [ ! -d /root/NetworkManager-ci ]; then
     git clone -q {nmci_url} /root/NetworkManager-ci
 fi
 cd /root/NetworkManager-ci
+
+# sanity first: the pass placeholder builds and validates the whole
+# testbed (veths, testeth0, dnsmasq); if it fails the machine cannot
+# run any test and the real test would produce a fake reproduction
+if ./test_run.sh pass; then
+    echo "SANITY_OK"
+else
+    echo "SANITY_FAILED: the testbed is broken, not the test"
+    journalctl -u NetworkManager --no-pager | tail -n 100
+    exit 0
+fi
+
 a=0
 while ./test_run.sh {test}; do
     a=$((a+1))
