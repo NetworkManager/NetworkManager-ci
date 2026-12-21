@@ -11,6 +11,7 @@ def _args(tmp_path, **kw):
         # on its own and must not hit the real Testing Farm API
         "compose": "RHEL-10.2-updates-20261212.1",
         "max_attempts": 2,
+        "mode": "pass",
         "token_file": None,
         "slack_webhook": None,
         "no_slack": True,
@@ -109,7 +110,7 @@ def test_smoke_fails_when_pass_fails(monkeypatch):
     ok, msg = smoke.smoke(_args(None))
     assert not ok
     # `pass` failing = broken testbed, not a working chain
-    assert "testbed is broken" in msg
+    assert "testbed or the plan is broken" in msg
     assert cancelled == ["uuid-1"]
 
 
@@ -216,3 +217,96 @@ def test_parse_verdict_with_explicit_reproduced_flag():
     verdict = repro.parse_verdict(watch)
     assert verdict["attempts"] == 1
     assert verdict["reproduced"] is True
+
+
+def test_smoke_fail_mode_ok(monkeypatch):
+    """--mode fail: the deterministic failure must yield REPRODUCED."""
+    monkeypatch.setattr(repro, "read_token", lambda *a, **kw: "token")
+    requests = []
+
+    def fake_request(
+        token, compose, test, nm_copr=None, arch="x86_64", max_attempts=None
+    ):
+        requests.append(test)
+        return "uuid-1"
+
+    monkeypatch.setattr(repro, "tf_request", fake_request)
+
+    def fake_watch(
+        token, request_id, test, failure, params, compose, progress=None, stop=None
+    ):
+        assert test == smoke.SMOKE_FAIL_TEST
+        return {
+            "host": "10.30.85.62",
+            "request_id": request_id,
+            "attempts": 1,
+            "reproduced": True,
+            "conn_note": None,
+            "output_tail": "tail",
+        }
+
+    monkeypatch.setattr(repro, "_watch_pipeline", fake_watch)
+    monkeypatch.setattr(
+        smoke, "probe_ssh", lambda host, progress=None: (True, "ssh OK")
+    )
+    # the --reserve hold must keep the machine for `analyze`
+    monkeypatch.setattr(repro, "tf_machine_ready", lambda request_id: True)
+    monkeypatch.setattr(repro, "tf_cancel", lambda t, r: None)
+    ok, msg = smoke.smoke(_args(None, mode="fail"))
+    assert ok, msg
+    assert requests == [smoke.SMOKE_FAIL_TEST]
+    assert "REPRODUCED path works" in msg
+
+
+def test_smoke_fail_mode_fails_when_not_reserved(monkeypatch):
+    """fail mode without the reservation hold is a broken REPRODUCED path."""
+    monkeypatch.setattr(repro, "read_token", lambda *a, **kw: "token")
+    monkeypatch.setattr(repro, "tf_request", lambda *a, **kw: "uuid-1")
+
+    def fake_watch(
+        token, request_id, test, failure, params, compose, progress=None, stop=None
+    ):
+        return {
+            "host": "10.30.85.62",
+            "request_id": request_id,
+            "attempts": 1,
+            "reproduced": True,
+            "conn_note": None,
+            "output_tail": "tail",
+        }
+
+    monkeypatch.setattr(repro, "_watch_pipeline", fake_watch)
+    monkeypatch.setattr(
+        smoke, "probe_ssh", lambda host, progress=None: (True, "ssh OK")
+    )
+    monkeypatch.setattr(repro, "tf_machine_ready", lambda request_id: False)
+    monkeypatch.setattr(repro, "tf_cancel", lambda t, r: None)
+    ok, msg = smoke.smoke(_args(None, mode="fail"))
+    assert not ok
+    assert "reserved" in msg
+
+
+def test_smoke_pass_mode_fails_on_unexpected_reproduction(monkeypatch):
+    monkeypatch.setattr(repro, "read_token", lambda *a, **kw: "token")
+    monkeypatch.setattr(repro, "tf_request", lambda *a, **kw: "uuid-1")
+
+    def fake_watch(
+        token, request_id, test, failure, params, compose, progress=None, stop=None
+    ):
+        return {
+            "host": "10.30.85.62",
+            "request_id": request_id,
+            "attempts": 1,
+            "reproduced": True,
+            "conn_note": None,
+            "output_tail": "tail",
+        }
+
+    monkeypatch.setattr(repro, "_watch_pipeline", fake_watch)
+    monkeypatch.setattr(
+        smoke, "probe_ssh", lambda host, progress=None: (True, "ssh OK")
+    )
+    monkeypatch.setattr(repro, "tf_cancel", lambda t, r: None)
+    ok, msg = smoke.smoke(_args(None, mode="pass"))
+    assert not ok
+    assert "testbed or the plan is broken" in msg

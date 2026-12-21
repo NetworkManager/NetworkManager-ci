@@ -30,6 +30,10 @@ import repro
 # satisfied; keep it small - every run costs a real machine for ~30 min
 DEFAULT_MAX_ATTEMPTS = 2
 SSH_PROBE_ATTEMPTS = 3
+# the plan script runs a deterministic one-attempt failure for this test
+# name: the REPRODUCED path (markers, exit code, reservation) can be
+# integration-tested without a real bug and without the production bot
+SMOKE_FAIL_TEST = "smoke-fail"
 
 
 def pick_compose(token: str) -> str:
@@ -82,21 +86,25 @@ def smoke(args, progress=None) -> Tuple[bool, str]:
     if not token:
         raise repro.ReproError("no Testing Farm token found")
     compose = args.compose or pick_compose(token)
+    # pass mode: `pass` must pass max_attempts times -> "not reproduced".
+    # fail mode: the plan runs the deterministic smoke-fail script ->
+    # "reproduced" after 1 attempt; also verifies the --reserve hold.
+    fail_mode = args.mode == "fail"
+    test = SMOKE_FAIL_TEST if fail_mode else "pass"
     started = time.time()
+
     minutes = lambda: int((time.time() - started) / 60)  # noqa: E731
     if progress:
         progress(
-            f":wind_chime: TF smoke: provisioning {compose} for the `pass` "
-            f"loop ({args.max_attempts} attempts)…"
+            f":wind_chime: TF smoke ({args.mode} mode): provisioning {compose} "
+            f"for the `{test}` loop…"
         )
-    request_id = repro.tf_request(
-        token, compose, "pass", max_attempts=args.max_attempts
-    )
+    request_id = repro.tf_request(token, compose, test, max_attempts=args.max_attempts)
     try:
         result = repro._watch_pipeline(
             token,
             request_id,
-            "pass",
+            test,
             {"project_name": "smoke", "build_id": 0},
             {"compose": compose},
             compose,
@@ -104,22 +112,37 @@ def smoke(args, progress=None) -> Tuple[bool, str]:
         )
         ssh_ok, ssh_note = probe_ssh(result["host"], progress=progress)
         artifacts = f"{repro.ARTIFACTS_URL}/{request_id}/"
-        head = f"TF smoke on {compose} ({minutes()} min), request {request_id}"
-        if result["reproduced"]:
-            # the `pass` placeholder FAILED - the testbed or the plan is
-            # broken; a repro on this plan would produce fake verdicts
+        head = (
+            f"TF smoke ({args.mode} mode) on {compose} ({minutes()} min), "
+            f"request {request_id}"
+        )
+        expected_reproduced = fail_mode
+        expected_attempts = 1 if fail_mode else args.max_attempts
+        if result["reproduced"] != expected_reproduced:
+            # pass mode: `pass` failing = broken testbed; fail mode: the
+            # deterministic failure script did not run = plan drift
             return (
                 False,
-                f":rotating_light: {head}: the `pass` placeholder FAILED "
-                f"(attempts={result['attempts']}) - the testbed is broken, "
-                f"not the test. {ssh_note}. Details: {artifacts}",
+                f":rotating_light: {head}: got reproduced={result['reproduced']} "
+                f"(attempts={result['attempts']}), expected {expected_reproduced} "
+                "- the testbed or the plan is broken. "
+                f"{ssh_note}. Details: {artifacts}",
             )
-        if result["attempts"] is not None and (result["attempts"] != args.max_attempts):
+        if result["attempts"] is not None and (result["attempts"] != expected_attempts):
             return (
                 False,
-                f":rotating_light: {head}: `pass` ran {result['attempts']}x, "
-                f"expected {args.max_attempts}x - the loop or the verdict "
+                f":rotating_light: {head}: the loop ran {result['attempts']}x, "
+                f"expected {expected_attempts}x - the loop or the verdict "
                 f"parsing is off. {ssh_note}. Details: {artifacts}",
+            )
+        if fail_mode and not repro.tf_machine_ready(request_id):
+            # the whole point of a reproduction is that --reserve holds
+            # the machine for `analyze` afterwards
+            return (
+                False,
+                f":rotating_light: {head}: verdict OK but the machine is NOT "
+                "held in the reserved state - `analyze` would have nothing "
+                f"to work on. {ssh_note}. Details: {artifacts}",
             )
         if not ssh_ok:
             return (
@@ -129,14 +152,20 @@ def smoke(args, progress=None) -> Tuple[bool, str]:
                 f"machine. Details: {artifacts}",
             )
         attempts_note = (
-            f"`pass` passed {result['attempts']}x"
+            f"the loop reported attempts={result['attempts']}"
             if result["attempts"] is not None
-            else "`pass` passed (verdict from the script-00 result line)"
+            else "the verdict came from the script-00 result line"
         )
+        if fail_mode:
+            return (
+                True,
+                f":white_check_mark: {head}: the REPRODUCED path works "
+                f"({attempts_note}, machine held reserved), {ssh_note}.",
+            )
         return (
             True,
-            f":white_check_mark: {head}: {attempts_note}, {ssh_note}. "
-            "The repro chain works end to end.",
+            f":white_check_mark: {head}: `pass` passed as expected "
+            f"({attempts_note}), {ssh_note}. The repro chain works end to end.",
         )
     finally:
         repro.tf_cancel(token, request_id)
@@ -149,6 +178,13 @@ def main() -> None:
     parser.add_argument(
         "--compose",
         help="compose to provision (default: newest RHEL-10 updates TF offers)",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("pass", "fail"),
+        default="pass",
+        help="pass: `pass` must pass N times (not reproduced); fail: the "
+        "plan runs a deterministic failure (the REPRODUCED path)",
     )
     parser.add_argument(
         "--max-attempts",

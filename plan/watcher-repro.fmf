@@ -85,6 +85,17 @@ execute:
             exit 2
         fi
         echo "SANITY_OK"
+        # deterministic failure mode for the TF integration smoke test
+        # (smoke.py --mode fail): one passing attempt, then a failure
+        # verdict - exercises the REPRODUCED path (the markers, exit code
+        # 0 -> script-00 "pass", the --reserve hold) without needing a
+        # real bug and without touching the production bot
+        if [ "$nmci_repro_test" = "smoke-fail" ]; then
+            echo "ATTEMPT 1 passed"
+            echo "REPRO_RESULT attempts=1 reproduced=yes"
+            journalctl -u NetworkManager --no-pager | tail -n 150
+            exit 0
+        fi
         a=0
         while ./run/runtest.sh "$nmci_repro_test"; do
             a=$((a+1))
