@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the NMCI watcher TF smoke test weekly
+
+[Timer]
+# weekly, Sunday morning, before the daily watcher report week starts;
+# Persistent=true catches up after the host was down
+OnCalendar=Sun *-*-* 05:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

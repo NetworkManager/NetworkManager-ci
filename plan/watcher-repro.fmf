@@ -91,12 +91,17 @@ execute:
             echo "ATTEMPT $a passed"
             [ "$a" -ge "${nmci_repro_max_attempts:-10}" ] && break
         done
-        echo "REPRO_RESULT attempts=$a (0 means the first run already failed)"
+        if [ "$a" -ge "${nmci_repro_max_attempts:-10}" ]; then
+            rep=no
+        else
+            rep=yes
+        fi
+        # $a == 0 means the first run already failed; the bot parses this
+        # line (both keys on one line) as the authoritative verdict
+        echo "REPRO_RESULT attempts=$a reproduced=$rep"
         journalctl -u NetworkManager --no-pager | tail -n 150
-        # the exit code is the verdict for the bot: 0 -> script-00
+        # the exit code is the fallback verdict for the bot: 0 -> script-00
         # "pass" = the test failed = reproduced, 1 -> cap reached =
         # not reproduced in the given number of attempts
-        if [ "$a" -ge "${nmci_repro_max_attempts:-10}" ]; then
-            exit 1
-        fi
+        [ "$rep" = no ] && exit 1
         exit 0

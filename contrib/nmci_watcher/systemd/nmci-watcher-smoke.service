@@ -1,0 +1,7 @@
+[Unit]
+Description=NMCI watcher Testing Farm smoke test (real repro chain, disposable machine)
+
+[Service]
+Type=oneshot
+ExecStart=%h/nmci-watch/venv/bin/python %h/nmci-watch/repo/contrib/nmci_watcher/smoke.py
+TimeoutStartSec=2h

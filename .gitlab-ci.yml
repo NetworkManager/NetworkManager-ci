@@ -40,6 +40,36 @@ UnitTests:
     paths:
         - report.xml
 
+WatcherTests:
+  # unit tests of the nmci_watcher bot incl. the tmt dry-run validation
+  # of plan/watcher-repro (guards the "TF provisions a machine" contract)
+  image: registry.fedoraproject.org/fedora
+  stage: unit
+  rules:
+    - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
+      when: never
+    - changes:
+        - contrib/nmci_watcher/**/*
+        - plan/watcher-repro.fmf
+  script:
+    - |
+      dnf -y install python3 python3-pip python3-requests python3-beautifulsoup4 \
+        python3-lxml python3-pytest tmt
+      set +e
+      stty cols 74
+      python3 -m pytest contrib/nmci_watcher/tests --junitxml=watcher-report.xml
+      rc=$?
+      python3 run/gitlab-pipelines/fix_pytest_xml.py watcher-report.xml
+      exit $rc
+  artifacts:
+    when: always
+    reports:
+      junit:
+        - watcher-report.xml
+    paths:
+        - watcher-report.xml
+
+
 TestResults:
   image: registry.fedoraproject.org/fedora
   stage: test

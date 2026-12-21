@@ -74,6 +74,7 @@ contrib/nmci_watcher/
 ├── watcher.py      # daily run: collect → detect → triage → report → notify
 ├── bot.py          # Slack bot: polling, commands, router, jobs, stop
 ├── analysis.py     # agent loop (git/read tools) + MR creation
+├── smoke.py         # weekly TF integration smoke test (real machine, `pass` loop)
 ├── repro.py        # Testing Farm provisioning + test loop + on-machine analysis
 ├── triage.py       # one-shot classification (daily triage), EnMaaS client
 ├── collect.py      # nm_ci_stats cache reader (jsonpickle walker)
@@ -100,6 +101,11 @@ python3 -m venv ~/nmci-watch/venv
 
 # daily run / bot on the stats host
 systemctl --user start nmci-watcher.service
+
+# weekly TF smoke test: provisions a REAL machine through the whole repro
+# chain (pass placeholder, 2 attempts) and reports to Slack - catches TF
+# API/plan/key drift before a real `repro` hits it
+systemctl --user start nmci-watcher-smoke.service
 systemctl --user start nmci-watcher-bot.service
 
 # one-shot report from anywhere (read-only, no model with --no-llm)

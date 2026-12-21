@@ -576,7 +576,7 @@ def test_watcher_repro_plan_file_plumbs_the_verdict():
         pathlib.Path(__file__).resolve().parents[3] / "plan" / "watcher-repro.fmf"
     ).read_text()
     # the markers the bot parses
-    assert "REPRO_RESULT attempts=$a" in plan
+    assert "REPRO_RESULT attempts=$a reproduced=$rep" in plan
     assert "SANITY_FAILED" in plan
     assert "$nmci_repro_test" in plan
     assert "$nmci_nm_copr" in plan

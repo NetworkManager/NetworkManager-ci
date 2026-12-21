@@ -190,6 +190,7 @@ def tf_request(
     test: str,
     nm_copr: Optional[str] = None,
     arch: str = "x86_64",
+    max_attempts: Optional[int] = None,
 ) -> str:
     argv = [
         tf_binary(),
@@ -217,6 +218,10 @@ def tf_request(
     argv += ["-e", f"nmci_repro_test={test}"]
     if nm_copr:
         argv += ["-e", f"nmci_nm_copr={nm_copr}"]
+    if max_attempts:
+        # the smoke test shortens the loop; the plan script echoes the
+        # verdict into REPRO_RESULT so the parsing stays unambiguous
+        argv += ["-e", f"nmci_repro_max_attempts={max_attempts}"]
     rc, out = run_cmd(argv, timeout=600, env=tf_env(token))
     m = UUID_RE.search(out)
     if rc != 0 or not m:
@@ -365,7 +370,7 @@ def _ssh_base_argv(host: str) -> List[str]:
     return argv
 
 
-VERDICT_RE = re.compile(r"REPRO_RESULT attempts=(\d+)")
+VERDICT_RE = re.compile(r"REPRO_RESULT attempts=(\d+)(?:\s+reproduced=(yes|no))?")
 RESULT_LINE_RE = re.compile(r"\b(pass|fail) /script-00\b")
 # lines worth streaming into the Slack thread while the loop runs
 INTERESTING_RE = re.compile(
@@ -414,9 +419,16 @@ def parse_verdict(watch: PipelineWatch) -> Optional[dict]:
     m = VERDICT_RE.search(text)
     if m:
         attempts = int(m.group(1))
+        # "reproduced=yes/no" is printed by the plan script itself since
+        # the cap is configurable (nmci_repro_max_attempts, the smoke test
+        # shortens the loop); older logs carry only the attempts count
+        if m.group(2):
+            reproduced = m.group(2) == "yes"
+        else:
+            reproduced = attempts < MAX_ATTEMPTS
         return {
             "attempts": attempts,
-            "reproduced": attempts < MAX_ATTEMPTS,
+            "reproduced": reproduced,
             "detail": None,
         }
     if "REPRO_ERROR" in text:
