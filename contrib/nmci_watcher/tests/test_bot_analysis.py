@@ -234,6 +234,31 @@ def test_dispatch_runs_short_commands_inline():
     assert seen and "Commands" in seen[0]
 
 
+def test_busy_line_shows_the_last_step():
+    import time as time_mod
+
+    class FakeThread:
+        def is_alive(self):
+            return True
+
+    bot.CURRENT["thread"] = FakeThread()
+    bot.CURRENT["desc"] = "`analyze` t_x"
+    bot.CURRENT["started"] = time_mod.time() - 300
+    bot.CURRENT["last_progress"] = {
+        "text": ":mag: `git log --oneline -5 -- features/x.feature` ```abc\n```",
+        "ts": time_mod.time() - 60,
+    }
+    try:
+        line = bot._busy_line()
+        assert "is running (started 5 min ago)" in line
+        assert "Last step (1 min ago)" in line
+        assert "git log --oneline" in line
+        assert "```" not in line  # the code block is stripped
+    finally:
+        bot.CURRENT["thread"] = None
+        bot.CURRENT["last_progress"] = None
+
+
 def test_dispatch_runs_long_commands_via_execute():
     """Long commands start a thread that must call execute - not dispatch
     again (a self-referencing dispatch made every job reply 'Busy' to

@@ -200,12 +200,9 @@ def find_test(name: str, findings: List[detect.Finding]) -> Optional[detect.Find
 
 def status_text(source: str, state_dir: str, verify_tls: bool = False) -> str:
     """One compact line per finding, from the cache without any model call."""
-    prefix = ""
-    if _busy():
-        age = int(time.time() - (CURRENT["started"] or time.time())) // 60
-        prefix = (
-            f":hourglass: {CURRENT['desc']} is running (started {age} min ago).\n\n"
-        )
+    prefix = _busy_line()
+    if prefix:
+        prefix += "\n\n"
     statuses = collect.collect(collect.Source(source, verify_tls))
     st = state_mod.State(os.path.join(state_dir, "state.json"))
     detection = detect.detect(statuses, st.seen, st.suppressed)
@@ -413,11 +410,8 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
     if cmd["cmd"] == "help":
         reply(HELP_TEXT)
     elif cmd["cmd"] == "progress":
-        if _busy():
-            age = int(time.time() - (CURRENT["started"] or time.time())) // 60
-            reply(f":hourglass: {CURRENT['desc']} is running (started {age} min ago).")
-        else:
-            reply("Nothing is running right now.")
+        line = _busy_line()
+        reply(line or "Nothing is running right now.")
     elif cmd["cmd"] == "stop":
         _stop_everything(args, reply)
     elif cmd["cmd"] == "list":
@@ -667,7 +661,13 @@ def run_bot(args) -> None:
         time.sleep(POLL_SECONDS)
 
 
-CURRENT = {"thread": None, "desc": "", "started": None, "stop": threading.Event()}
+CURRENT = {
+    "thread": None,
+    "desc": "",
+    "started": None,
+    "stop": threading.Event(),
+    "last_progress": None,
+}
 LONG_COMMANDS = {"analyze", "repro", "mr"}
 
 
@@ -694,8 +694,12 @@ def dispatch(cmd, args, webhook, reply) -> None:
         CURRENT["started"] = time.time()
 
         def run():
+            def job_reply(text: str) -> None:
+                CURRENT["last_progress"] = {"text": text, "ts": time.time()}
+                reply(text)
+
             try:
-                execute(cmd, args, webhook, reply)
+                execute(cmd, args, webhook, job_reply)
             except Exception:  # noqa: BLE001 - the thread must never die silently
                 log.exception("job failed")
                 reply(":boom: the job failed, see the bot journal")
@@ -706,6 +710,22 @@ def dispatch(cmd, args, webhook, reply) -> None:
         CURRENT["thread"].start()
         return
     execute(cmd, args, webhook, reply)
+
+
+def _busy_line() -> str:
+    """One line about the running job, including its last known step."""
+    if not _busy():
+        return ""
+    age = int(time.time() - (CURRENT["started"] or time.time())) // 60
+    line = f":hourglass: {CURRENT['desc']} is running (started {age} min ago)."
+    last = CURRENT.get("last_progress") or {}
+    if last.get("text"):
+        age_l = max(0, int(time.time() - last.get("ts", time.time())) // 60)
+        # drop the code block, keep just the command line
+        text = re.sub(r"```.*", "", last["text"], flags=re.S).strip()[:200]
+        if text:
+            line += f"\nLast step ({age_l} min ago): {text}"
+    return line
 
 
 def _stop_everything(args, reply) -> None:
