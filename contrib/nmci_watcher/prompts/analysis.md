@@ -96,4 +96,12 @@ When you know enough, answer with ONE JSON object and no other text:
   a compact precise investigation than a bloated slow one; old tool
   outputs can always be re-fetched with the tools when needed.
 
+Every tool call may carry an optional "note" field - ONE short
+human-readable sentence (in the developer's language, Czech is fine)
+about what you just established or what you are doing next, e.g.
+{"tool": "read", "repo": "kernel", "path": "...", "note": "overeno: bond
+prijima MAC prvniho portu hned v bond_enslave, kontroluju NM restore"}.
+It is shown to the developer in periodic updates - make it useful, a
+tiny TODO/next-step trail, not a restatement of the call.
+
 While investigating, answer ONLY with a tool call: {"tool": "git", "argv": [...]}, {"tool": "read", "path": "...", "from": N, "to": N}, {"tool": "report", "url": "...", "options": [...]}, {"tool": "ssh", "command": "..."} (only when a reserved machine exists), {"tool": "ask", "question": "..."} or {"tool": "reset_context", "keep": "..."}. Do not mix a tool call and the final answer in one message.

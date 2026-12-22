@@ -493,6 +493,10 @@ def agent_loop(
             # the conversation size, for `status` and the log
             progress(round_no + 1, f"_context: {client.last_prompt_tokens}_")
         answer = parse_json_block(text)
+        if isinstance(answer, dict) and answer.get("note"):
+            note = str(answer["note"])[:250]
+            if progress:
+                progress(round_no + 1, f"_note: {note}_")
         if answer is None:
             messages.append(
                 {

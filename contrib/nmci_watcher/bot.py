@@ -431,14 +431,17 @@ def _st(args):
 
 
 def _offer_mr(test: str, result: dict, args, reply) -> None:
-    """Store the analysis and offer a merge request for its fix."""
-    if not result.get("proposed_fix") or not test:
+    """Store the analysis (ALWAYS - the notes and the last verdict are
+    retrievable even without a fix) and offer a merge request."""
+    if not test:
         return
     import state as state_mod
 
     st = state_mod.State(os.path.join(args.state_dir, "state.json"))
     st.keep_analysis(test, result)
     st.save()
+    if not result.get("proposed_fix"):
+        return
     reply(
         "A fix was proposed. Say `make MR this` to open a draft merge "
         "request with it."
@@ -569,6 +572,13 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
                 tokens = text[len("_context: ") :].rstrip("_")
                 CURRENT["last_context"] = int(tokens)
                 log.info("analyze: context %s tokens", tokens)
+                return
+            if text.startswith("_note: "):
+                CURRENT["last_note"] = {
+                    "text": text[len("_note: ") :],
+                    "ts": time.time(),
+                }
+                log.info("analyze: %s", text)
                 return
             CURRENT["last_progress"] = {"text": text, "ts": time.time()}
             log.info("analyze: %s", text)
@@ -977,14 +987,17 @@ def dispatch(cmd, args, webhook, reply) -> None:
                 CURRENT["last_progress"] = {"text": text, "ts": time.time()}
                 reply(text)
 
+            pulse_stop = _start_pulse(job_reply)
             try:
                 execute(cmd, args, webhook, job_reply)
             except Exception:  # noqa: BLE001 - the thread must never die silently
                 log.exception("job failed")
                 reply(":boom: the job failed, see the bot journal")
             finally:
+                pulse_stop.set()
                 CURRENT["desc"] = ""
                 CURRENT["ask"] = None
+                CURRENT["last_note"] = None
 
         CURRENT["thread"] = threading.Thread(target=run, daemon=True)
         CURRENT["thread"].start()
@@ -1034,6 +1047,48 @@ def _humanize_step(text: str) -> str:
     # already readable
     first = text.splitlines()[0][:160] if text else ""
     return first
+
+
+PULSE_SECONDS = 5 * 60
+
+
+def pulse_text() -> str:
+    """A micro summary of the running job for the periodic thread pulse."""
+    parts = []
+    last = CURRENT.get("last_progress") or {}
+    if last.get("text"):
+        age_l = max(0, int(time.time() - last.get("ts", time.time())) // 60)
+        parts.append(f"step: {_humanize_step(last['text'])} ({age_l} min ago)")
+    ctx = CURRENT.get("last_context")
+    if ctx:
+        parts.append(f"context ~{ctx // 1000}k tokens")
+    note = CURRENT.get("last_note") or {}
+    if note.get("text"):
+        age_n = max(0, int(time.time() - note.get("ts", time.time())) // 60)
+        parts.append(f"\n:memo: {note['text']} ({age_n} min ago)")
+    if not parts:
+        return ""
+    age = int(time.time() - (CURRENT["started"] or time.time())) // 60
+    return f":hourglass: {CURRENT['desc']} — {age} min: " + ", ".join(parts)
+
+
+def _start_pulse(reply) -> threading.Event:
+    """Post a micro summary into the job thread every 5 minutes."""
+    stop_event = threading.Event()
+
+    def run():
+        while not stop_event.wait(PULSE_SECONDS):
+            if not _busy():
+                return
+            try:
+                text = pulse_text()
+                if text:
+                    reply(text)
+            except Exception:  # noqa: BLE001 - a pulse must never kill the job
+                log.exception("pulse failed")
+
+    threading.Thread(target=run, daemon=True).start()
+    return stop_event
 
 
 def _busy_line() -> str:

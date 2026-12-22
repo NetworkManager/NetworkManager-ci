@@ -1003,3 +1003,69 @@ def test_parse_notes_command():
         "cmd": "notes",
         "test": "t_x",
     }
+
+
+def test_pulse_text(tmp_path):
+    """The periodic 5-minute pulse: a micro summary of the running job -
+    step, context size, the model's latest note (its TODO trail)."""
+    import threading
+    import time as _time
+
+    bot.CURRENT.update(
+        {
+            "desc": "`analyze` bond_x",
+            "started": _time.time() - 23 * 60,
+            "last_progress": {
+                "text": ":mag: read drivers/x.c",
+                "ts": _time.time() - 2 * 60,
+            },
+            "last_context": 45213,
+            "last_note": {
+                "text": "overeno: MAC adoptace v bond_enslave",
+                "ts": _time.time() - 3 * 60,
+            },
+        }
+    )
+    try:
+        text = bot.pulse_text()
+        assert "23 min" in text
+        assert "reading drivers/x.c (2 min ago)" in text
+        assert "context ~45k tokens" in text
+        assert ":memo: overeno: MAC adoptace v bond_enslave (3 min ago)" in text
+        # nothing running -> no pulse
+        bot.CURRENT["desc"] = ""
+        bot.CURRENT["last_progress"] = {}
+        bot.CURRENT["last_context"] = None
+        bot.CURRENT["last_note"] = {}
+        assert bot.pulse_text() == ""
+    finally:
+        bot.CURRENT.update(
+            {
+                "desc": "",
+                "started": None,
+                "last_progress": {},
+                "last_context": None,
+                "last_note": None,
+            }
+        )
+
+
+def test_agent_loop_notes_reported_to_progress(tmp_path):
+    """The model may attach a human-readable note to a tool call - the
+    pulse shows it as the TODO/next-step trail."""
+    answers = [
+        '{"tool": "git", "argv": ["git", "log"], "note": "kontroluju historii bond.feature"}',
+        '{"root_cause": "ok", "category": "unknown", "confidence": "low", '
+        '"summary": "x", "evidence": [], "proposed_fix": null, "next_step": "x"}',
+    ]
+    client = FakeChat(answers, str(tmp_path))
+    progress = []
+    analysis.agent_loop(
+        client,
+        "sys",
+        "facts",
+        "m",
+        progress=lambda n, text: progress.append(text),
+    )
+    notes = [p for p in progress if p.startswith("_note: ")]
+    assert notes == ["_note: kontroluju historii bond.feature_"]
