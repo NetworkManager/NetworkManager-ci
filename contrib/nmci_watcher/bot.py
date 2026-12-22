@@ -913,6 +913,50 @@ def dispatch(cmd, args, webhook, reply) -> None:
     execute(cmd, args, webhook, reply)
 
 
+def _humanize_step(text: str) -> str:
+    """A readable summary of what the model is doing, for `status`.
+
+    The raw tool calls (with desktop-ci urls and git argv) say nothing
+    to a human at a glance - map them to plain actions.
+    """
+    # drop any code block / snippet, keep the call line
+    text = re.sub(r"```.*", "", text, flags=re.S).strip()
+    m = re.match(r":mag: `?(git|read|report|ssh)\b`?\s*(.*)", text, re.S)
+    if m:
+        tool, rest = m.group(1), m.group(2).strip()
+        if tool == "git":
+            args = rest.split()
+            sub = args[0] if args else ""
+            what = {
+                "log": "checking the git history of the test files",
+                "show": "reading a git commit",
+                "blame": "checking who last touched a line",
+                "diff": "reading a diff",
+                "grep": "searching the repository",
+                "ls-files": "listing repository files",
+            }.get(sub, f"running git {sub}" if sub else "running git")
+            return what
+        if tool == "read":
+            path = rest.split(" lines ")[0]
+            return f"reading {path}"
+        if tool == "report":
+            opts = re.findall(r"--[\w-]+", rest)
+            if "--nm" in opts or "--nm-filter" in opts or "--nm-section-regex" in opts:
+                return "extracting NM journal sections from the nightly report"
+            if "--commands" in opts or "--poll" in opts:
+                return "extracting the command/poll history from the nightly report"
+            if "--list-sections" in opts:
+                return "listing the nightly report sections"
+            return "reading the nightly report"
+        if tool == "ssh":
+            cmd = rest.lstrip(":").strip().split("\n")[0][:80]
+            return f"on the machine: {cmd}"
+    # the plain phase messages (gathering evidence, repro stages, ...) are
+    # already readable
+    first = text.splitlines()[0][:160] if text else ""
+    return first
+
+
 def _busy_line() -> str:
     """One line about the running job, including its last known step."""
     if not _busy():
@@ -922,10 +966,9 @@ def _busy_line() -> str:
     last = CURRENT.get("last_progress") or {}
     if last.get("text"):
         age_l = max(0, int(time.time() - last.get("ts", time.time())) // 60)
-        # drop the code block, keep just the command line
-        text = re.sub(r"```.*", "", last["text"], flags=re.S).strip()[:200]
-        if text:
-            line += f"\nLast step ({age_l} min ago): {text}"
+        step = _humanize_step(last["text"])
+        if step:
+            line += f"\nLast step ({age_l} min ago): {step}"
     return line
 
 

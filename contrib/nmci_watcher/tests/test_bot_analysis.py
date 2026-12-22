@@ -266,7 +266,8 @@ def test_busy_line_shows_the_last_step():
         line = bot._busy_line()
         assert "is running (started 5 min ago)" in line
         assert "Last step (1 min ago)" in line
-        assert "git log --oneline" in line
+        # the raw git call is humanized for `status`
+        assert "checking the git history of the test files" in line
         assert "```" not in line  # the code block is stripped
     finally:
         bot.CURRENT["thread"] = None
@@ -719,3 +720,41 @@ def test_format_result_leads_with_the_failing_pattern():
     # answers without a pattern still render (older stored analyses)
     del result["pattern"]
     assert "Root cause" in analysis.format_result(result)
+
+
+def test_humanize_step():
+    """The raw tool calls make no sense to a human at a glance - `status`
+    shows plain actions instead."""
+    assert (
+        bot._humanize_step(":mag: `git log --oneline -25 -- features/x`")
+        == "checking the git history of the test files"
+    )
+    assert bot._humanize_step(":mag: `git grep -n foo -- mapper.yaml`") == (
+        "searching the repository"
+    )
+    assert (
+        bot._humanize_step(
+            ":mag: `read features/scenarios/bond.feature lines 1300-1320`\n```...```"
+        )
+        == "reading features/scenarios/bond.feature"
+    )
+    assert (
+        bot._humanize_step(
+            ":mag: report: https://desktop-ci.spice.lab.eng.brq2.redhat.com/job/x/2875/artifact/artifacts/FAIL_report.html "
+            "--nm --nm-filter hw-addr\n```241: <debug> ...\n… (30 lines)```"
+        )
+        == "extracting NM journal sections from the nightly report"
+    )
+    assert (
+        bot._humanize_step(":mag: report: https://x --list-sections\n```...```")
+        == "listing the nightly report sections"
+    )
+    assert (
+        bot._humanize_step(":mag: ssh: journalctl -u NetworkManager | tail -50")
+        == "on the machine: journalctl -u NetworkManager | tail -50"
+    )
+    # plain phase messages pass through
+    assert (
+        bot._humanize_step(":mag: gathering evidence for `bond_x`…")
+        == ":mag: gathering evidence for `bond_x`…"
+    )
