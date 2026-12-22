@@ -147,8 +147,13 @@ line (`00:00:06 pass /default-0/repro-loop` — the script exit code
 encodes it: pass = the test failed = reproduced); marker parsing stays
 for runners that do stream. Both paths are covered by tests (including
 a dry-run simulation of the TF reserve injection), so a runner or plan
-change cannot silently break provisioning. The bot's public key is installed by the plan itself, so
-`analyze` can ssh into the machine that `--reserve` holds after a
+change cannot silently break provisioning. When the idle machine does NOT
+reproduce, the bot retries once with the machine under CPU/IO load
+(stress-ng, plan env `nmci_repro_stress=1`) - flaky failures are timing
+races and the nightly machines are never idle; a stress-round
+reproduction is reported as such and `analyze` then hunts the race on
+the live machine. The bot's public key is installed by the plan itself,
+so `analyze` can ssh into the machine that `--reserve` holds after a
 reproduction.
 
 

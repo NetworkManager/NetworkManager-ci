@@ -35,6 +35,7 @@ prepare:
         - git-core
         - iproute
         - NetworkManager
+        - stress-ng
     - name: install the NetworkManager build the failing nightly used
       # no `when: nmci_nm_copr != ""` here: tmt 1.81 evaluates `when`
       # against the fmf context only and never sees environment
@@ -103,12 +104,32 @@ discover:
                 journalctl -u NetworkManager --no-pager | tail -n 150
                 exit 0
             fi
+            # the bot retries under load when the idle machine does not
+            # reproduce - flaky failures are timing races and the nightly
+            # machines are never idle
+            if [ "${nmci_repro_stress:-0}" != "0" ]; then
+                echo "STRESS_ROUND: the machine is under load for the whole loop"
+                if command -v stress-ng >/dev/null 2>&1; then
+                    stress-ng --cpu 0 --io 2 --vm 2 --timeout 0 >/dev/null 2>&1 &
+                else
+                    for i in $(seq 1 "$(nproc)"); do
+                        ( while :; do :; done ) &
+                    done
+                fi
+                round=stress
+            else
+                round=clean
+            fi
             a=0
             while ./run/runtest.sh "$nmci_repro_test"; do
                 a=$((a+1))
                 echo "ATTEMPT $a"" passed"
                 [ "$a" -ge "${nmci_repro_max_attempts:-10}" ] && break
             done
+            # stop the load before the verdict and the reservation: ssh
+            # for `analyze` must meet a responsive machine
+            jobs -p | xargs -r kill 2>/dev/null
+            pkill -f stress-ng 2>/dev/null
             if [ "$a" -ge "${nmci_repro_max_attempts:-10}" ]; then
                 rep=no
             else
@@ -116,7 +137,7 @@ discover:
             fi
             # $a == 0 means the first run already failed; the bot parses this
             # line (both keys on one line) as the authoritative verdict
-            echo "REPRO""_RESULT attempts=$a reproduced=$rep"
+            echo "REPRO""_RESULT attempts=$a reproduced=$rep round=$round"
             journalctl -u NetworkManager --no-pager | tail -n 150
             # the exit code is the fallback verdict for the bot: 0 =
             # pass = the test failed = reproduced, 1 = cap reached =

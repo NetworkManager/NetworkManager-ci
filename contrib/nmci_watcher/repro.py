@@ -191,6 +191,7 @@ def tf_request(
     nm_copr: Optional[str] = None,
     arch: str = "x86_64",
     max_attempts: Optional[int] = None,
+    stress: bool = False,
 ) -> str:
     argv = [
         tf_binary(),
@@ -222,6 +223,9 @@ def tf_request(
         # the smoke test shortens the loop; the plan script echoes the
         # verdict into REPRO_RESULT so the parsing stays unambiguous
         argv += ["-e", f"nmci_repro_max_attempts={max_attempts}"]
+    if stress:
+        # the retry round: the loop runs with the machine under load
+        argv += ["-e", "nmci_repro_stress=1"]
     rc, out = run_cmd(argv, timeout=600, env=tf_env(token))
     m = UUID_RE.search(out)
     if rc != 0 or not m:
@@ -358,7 +362,9 @@ def _ssh_base_argv(host: str) -> List[str]:
     return argv
 
 
-VERDICT_RE = re.compile(r"REPRO_RESULT attempts=(\d+)(?:\s+reproduced=(yes|no))?")
+VERDICT_RE = re.compile(
+    r"REPRO_RESULT attempts=(\d+)(?:\s+reproduced=(yes|no))?(?:\s+round=(\w+))?"
+)
 # the result line carries a tmt duration stamp and the guest-prefixed
 # test name ("00:00:06 pass /default-0/repro-loop") - the bare name also
 # appears in the plan source and its comments, which the pipeline log
@@ -447,6 +453,7 @@ def parse_verdict(watch: PipelineWatch) -> Optional[dict]:
             "attempts": attempts,
             "reproduced": reproduced,
             "detail": None,
+            "round": m.group(3),
         }
     if "REPRO_ERROR" in text:
         return {
@@ -543,6 +550,39 @@ def repro_test(test: str, args, progress=None, stop=None) -> dict:
             progress=progress,
             stop=stop,
         )
+        # a failure that will not reproduce on an idle machine is exactly
+        # the timing-race kind - and the nightly machines are never idle.
+        # Retry once with the machine under CPU/IO load before giving up.
+        if not result["reproduced"] and not (stop and stop()):
+            if progress:
+                progress(
+                    f":hourglass: not reproduced on an idle machine - retrying "
+                    f"under load (up to {MAX_ATTEMPTS} more attempts)…"
+                )
+            tf_cancel(token, request_id)
+            if progress:
+                progress(":recycle: idle machine released")
+            request_id = tf_request(
+                token, compose, test, nm_copr=params["nm_copr"], stress=True
+            )
+            idle_result = result
+            result = _watch_pipeline(
+                token,
+                request_id,
+                test,
+                failure,
+                params,
+                compose,
+                progress=progress,
+                stop=stop,
+            )
+            result["idle_attempts"] = idle_result["attempts"]
+            if result["reproduced"]:
+                result["round"] = "stress"
+                result["conn_note"] = (
+                    "the failure only reproduces under load (CPU/IO stress, "
+                    "after a clean idle round) - a timing/scheduling race"
+                )
         if progress:
             if result["reproduced"]:
                 count = (
@@ -550,9 +590,13 @@ def repro_test(test: str, args, progress=None, stop=None) -> dict:
                     if result["attempts"] is not None
                     else "an unknown number of attempts"
                 )
-                progress(f":rotating_light: REPRODUCED after {count}")
+                under = " under load" if result.get("round") == "stress" else ""
+                progress(f":rotating_light: REPRODUCED{under} after {count}")
             else:
-                progress(f":tada: could NOT reproduce in {MAX_ATTEMPTS} attempts")
+                progress(
+                    f":tada: could NOT reproduce in {MAX_ATTEMPTS} attempts "
+                    "(idle and under load)"
+                )
             for note in (result.get("conn_note"), result.get("detail")):
                 if note:
                     progress(f":warning: {note}")
@@ -646,6 +690,7 @@ def _watch_pipeline(
                 "request_id": request_id,
                 "attempts": verdict["attempts"],
                 "reproduced": verdict["reproduced"],
+                "round": verdict.get("round"),
                 "conn_note": verdict.get("detail"),
                 "output_tail": watch.text[-3000:],
             }
@@ -716,6 +761,7 @@ def _keep_machine(args, result: dict) -> None:
             "build": result["build"],
             "attempts": result["attempts"],
             "reproduced": result["reproduced"],
+            "round": result.get("round"),
         },
     )
     st.save()
@@ -758,6 +804,7 @@ def analyze_on_reserved(
             "compose": info.get("compose", ""),
             "output_tail": "",
             "attempts": info.get("attempts", -1),
+            "round": info.get("round"),
         },
         progress=progress,
         want_mr=want_mr,
@@ -826,6 +873,17 @@ def investigate_on_machine(
         "- the test ran from /root/NetworkManager-ci with ./test_run.sh",
         "- the machine is disposable and reserved for this investigation",
     ]
+    if result.get("round") == "stress":
+        idle = result.get("idle_attempts")
+        idle_note = f" (after {idle} clean idle attempts)" if idle is not None else ""
+        facts.append(
+            "- IMPORTANT: the failure reproduced ONLY under CPU/IO load"
+            f"{idle_note} - this is a timing/scheduling race. Explain WHY "
+            "from the journal and the NM logs: which operation missed its "
+            "window, what the load delayed (activation, DHCP, carrier "
+            "watch, DAD...), and whether the test's timeout is simply too "
+            "tight for a loaded machine"
+        )
     facts_text = "FACTS:\n" + "\n".join(facts)
     client = triage.Client(key)
     client.repo = args.repo

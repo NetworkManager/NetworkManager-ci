@@ -437,30 +437,80 @@ def test_repro_test_reproduced(tmp_path, monkeypatch):
 
 
 def test_repro_test_not_reproduced_keeps_the_machine(tmp_path, monkeypatch):
-    ft = FakeTime(
-        initial=PROVISIONING_LOG,
-        chunks=[
-            "SANITY_OK\n",
-            "REPRO_RESULT attempts=10 (0 means the first run already failed)\n",
-        ],
+    monkeypatch.setattr(repro, "time", FakeTime())
+    monkeypatch.setattr(repro, "read_token", lambda *a, **kw: "token")
+    monkeypatch.setattr(
+        repro,
+        "find_latest_failure",
+        lambda test, source: {
+            "project": "p1",
+            "project_name": "p-one",
+            "build_id": 2866,
+            "beaker_job": "1200657777",
+        },
     )
-    cancelled = _flow_patches(monkeypatch, ft)
+    monkeypatch.setattr(
+        repro,
+        "job_params",
+        lambda job: {"compose": "RHEL-10.2-updates-20261216.1", "nm_copr": None},
+    )
+    monkeypatch.setattr(repro, "resolve_compose", lambda token, wanted: wanted)
+    requests = []
+
+    def fake_request(
+        token,
+        compose,
+        test,
+        nm_copr=None,
+        arch="x86_64",
+        max_attempts=None,
+        stress=False,
+    ):
+        requests.append(stress)
+        return f"req-{len(requests)}"
+
+    monkeypatch.setattr(repro, "tf_request", fake_request)
+    monkeypatch.setattr(
+        repro,
+        "tf_status",
+        lambda token, request_id: {
+            "state": "running",
+            "host": None,
+            "stage": "",
+            "output": "[]",
+        },
+    )
+    # idle round does not reproduce, stress round neither
+    logs = {
+        "req-1": PROVISIONING_LOG
+        + "SANITY_OK\n"
+        + "REPRO_RESULT attempts=2 reproduced=no round=clean\n",
+        "req-2": PROVISIONING_LOG
+        + "SANITY_OK\n"
+        + "REPRO_RESULT attempts=2 reproduced=no round=stress\n",
+    }
+    monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: logs[request_id])
+    cancelled = []
+    monkeypatch.setattr(
+        repro, "tf_cancel", lambda token, request_id: cancelled.append(request_id)
+    )
     messages = []
     result = repro.repro_test(
         "ipv6_x", _args(tmp_path), progress=messages.append, stop=lambda: False
     )
     assert result["reproduced"] is False
-    assert result["attempts"] == 10
-    # a machine where the test would not reproduce is exactly where one
-    # wants to poke around - it stays reserved (and self-releases when
-    # the reservation expires), not cancelled
-    assert cancelled == []
+    assert result["round"] == "stress"
+    # both rounds ran: idle first, then under load
+    assert requests == [False, True]
+    # the idle machine is released, the stress machine kept
+    assert cancelled == ["req-1"]
     assert any("stays reserved" in m for m in messages)
     import state
 
     reserved = state.State(str(tmp_path / "state.json")).get_reserved("ipv6_x")
     assert reserved["host"] == "10.30.85.62"
     assert reserved["reproduced"] is False
+    assert reserved["round"] == "stress"
 
 
 def test_repro_test_sanity_failed_cancels(tmp_path, monkeypatch):
@@ -582,7 +632,11 @@ def test_watcher_repro_plan_file_plumbs_the_verdict():
     assert "name: repro-loop" in plan
     # the markers the bot parses (echoed string-split so the plan source
     # never contains the literal the parser looks for)
-    assert 'echo "REPRO""_RESULT attempts=$a reproduced=$rep"' in plan
+    assert 'echo "REPRO""_RESULT attempts=$a reproduced=$rep round=$round"' in plan
+    # the stress retry round: load during the whole loop, stopped before
+    # the verdict so ssh for `analyze` meets a responsive machine
+    assert "stress-ng" in plan
+    assert "STRESS_ROUND" in plan
     assert 'echo "SANITY""_FAILED: the testbed is broken, not the test"' in plan
     assert 'echo "SANITY""_OK"' in plan
     assert 'echo "REPRO""_ERROR: nmci_repro_test is not set"' in plan
@@ -738,3 +792,121 @@ def test_parse_verdict_from_the_guest_prefixed_result_line(monkeypatch):
     watch.text = watch.text.replace("pass /default-0", "fail /default-0")
     verdict = repro.parse_verdict(watch)
     assert verdict["reproduced"] is False
+
+
+def test_repro_test_retries_under_load_when_idle_does_not_reproduce(
+    tmp_path, monkeypatch
+):
+    """Flaky failures are timing races and the nightly machines are never
+    idle: a "not reproduced" on a clean machine triggers one retry with
+    the machine under load."""
+    monkeypatch.setattr(repro, "time", FakeTime())
+    monkeypatch.setattr(repro, "read_token", lambda *a, **kw: "token")
+    monkeypatch.setattr(
+        repro,
+        "find_latest_failure",
+        lambda test, source: {
+            "project": "p1",
+            "project_name": "p-one",
+            "build_id": 2866,
+            "beaker_job": "1200657777",
+        },
+    )
+    monkeypatch.setattr(
+        repro,
+        "job_params",
+        lambda job: {"compose": "RHEL-10.2-updates-20261216.1", "nm_copr": None},
+    )
+    monkeypatch.setattr(repro, "resolve_compose", lambda token, wanted: wanted)
+    requests = []
+
+    def fake_request(
+        token,
+        compose,
+        test,
+        nm_copr=None,
+        arch="x86_64",
+        max_attempts=None,
+        stress=False,
+    ):
+        requests.append(stress)
+        return f"req-{len(requests)}"
+
+    monkeypatch.setattr(repro, "tf_request", fake_request)
+    monkeypatch.setattr(
+        repro,
+        "tf_status",
+        lambda token, request_id: {
+            "state": "running",
+            "host": None,
+            "stage": "",
+            "output": "[]",
+        },
+    )
+    logs = {
+        "req-1": PROVISIONING_LOG
+        + "SANITY_OK\n"
+        + "REPRO_RESULT attempts=2 reproduced=no round=clean\n",
+        "req-2": PROVISIONING_LOG
+        + "SANITY_OK\n"
+        + "REPRO_RESULT attempts=3 reproduced=yes round=stress\n",
+    }
+    monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: logs[request_id])
+    cancelled = []
+    monkeypatch.setattr(
+        repro, "tf_cancel", lambda token, request_id: cancelled.append(request_id)
+    )
+    messages = []
+    result = repro.repro_test(
+        "ipv6_x",
+        _args(tmp_path),
+        progress=messages.append,
+        stop=lambda: False,
+    )
+    assert result["reproduced"] is True
+    assert result["round"] == "stress"
+    assert result["attempts"] == 3
+    assert result["idle_attempts"] == 2
+    assert "timing/scheduling race" in result["conn_note"]
+    # first request idle (cancelled), second request with the stress env
+    assert requests == [False, True]
+    assert cancelled == ["req-1"]
+    # the machine of the STRESS round is the one kept reserved
+    import state
+
+    reserved = state.State(str(tmp_path / "state.json")).get_reserved("ipv6_x")
+    assert reserved["request_id"] == "req-2"
+    assert reserved["round"] == "stress"
+    assert any("under load" in m for m in messages)
+
+
+def test_repro_test_no_retry_once_reproduced(tmp_path, monkeypatch):
+    ft = FakeTime(
+        initial=PROVISIONING_LOG,
+        chunks=[
+            "SANITY_OK\n",
+            "REPRO_RESULT attempts=1 reproduced=yes round=clean\n",
+        ],
+    )
+    cancelled = _flow_patches(monkeypatch, ft)
+    requests = []
+
+    def fake_request(
+        token,
+        compose,
+        test,
+        nm_copr=None,
+        arch="x86_64",
+        max_attempts=None,
+        stress=False,
+    ):
+        requests.append(stress)
+        return f"uuid-{len(requests)}"
+
+    monkeypatch.setattr(repro, "tf_request", fake_request)
+    result = repro.repro_test("ipv6_x", _args(tmp_path), stop=lambda: False)
+    assert result["reproduced"] is True
+    assert result.get("idle_attempts") is None
+    # reproduced on the idle machine: no stress round, nothing cancelled
+    assert requests == [False]
+    assert cancelled == []
