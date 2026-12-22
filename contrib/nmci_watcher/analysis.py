@@ -57,9 +57,11 @@ class AnalysisError(Exception):
 # shallow daily-refreshed clones on the stats host (see systemd units).
 # "nmci" is the checkout the bot runs against (client.repo); the rest
 # resolve to these paths and return a clear error when missing.
+# the sources live on the dedicated 20G disk (/home/vbenes/tmp on the
+# stats host) - the home partition is nearly full
 SOURCE_REPOS = {
-    "nm": os.path.expanduser("~/nmci-watch/sources/NetworkManager"),
-    "kernel": os.path.expanduser("~/nmci-watch/sources/linux"),
+    "nm": os.path.expanduser("~/tmp/nmci-watch-sources/NetworkManager"),
+    "kernel": os.path.expanduser("~/tmp/nmci-watch-sources/linux"),
 }
 
 

@@ -6,6 +6,6 @@ Type=oneshot
 ExecStartPre=-/usr/bin/git -C %h/nmci-watch/features-repo pull -q --ff-only
 # refresh the component source clones (NetworkManager, linux) for the
 # analysis agent's git/read "repo" tools - best effort
-ExecStartPre=-/usr/bin/bash -c 'for r in %h/nmci-watch/sources/*; do [ -d "$r/.git" ] || continue; git -C "$r" fetch -q --depth 1 origin && git -C "$r" reset -q --hard FETCH_HEAD; done'
+ExecStartPre=-/usr/bin/bash -c 'for r in %h/tmp/nmci-watch-sources/*; do [ -d "$r/.git" ] || continue; git -C "$r" fetch -q --depth 1 origin && git -C "$r" reset -q --hard FETCH_HEAD; done'
 ExecStart=%h/nmci-watch/venv/bin/python %h/nmci-watch/repo/contrib/nmci_watcher/watcher.py --repo %h/nmci-watch/features-repo --report-url https://tools.lab.eng.brq2.redhat.com/~vbenes/nm_ci_stats/watcher/latest.md
 TimeoutStartSec=30min
