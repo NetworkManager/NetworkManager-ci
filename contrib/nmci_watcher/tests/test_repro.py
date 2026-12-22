@@ -636,6 +636,8 @@ def test_watcher_repro_plan_file_plumbs_the_verdict():
     # the stress retry round: load during the whole loop, stopped before
     # the verdict so ssh for `analyze` meets a responsive machine
     assert "stress-ng" in plan
+    # the load mix: CPU + syscalls + memory + real disk writes
+    assert "--hdd 2" in plan
     assert "STRESS_ROUND" in plan
     assert 'echo "SANITY""_FAILED: the testbed is broken, not the test"' in plan
     assert 'echo "SANITY""_OK"' in plan

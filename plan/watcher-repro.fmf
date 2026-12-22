@@ -127,7 +127,7 @@ discover:
             if [ "${nmci_repro_stress:-0}" != "0" ]; then
                 echo "STRESS_ROUND: the machine is under load for the whole loop"
                 if command -v stress-ng >/dev/null 2>&1; then
-                    stress-ng --cpu 0 --io 2 --vm 2 --timeout 0 >/dev/null 2>&1 &
+                    stress-ng --cpu 0 --io 2 --vm 2 --hdd 2 --timeout 0 >/dev/null 2>&1 &
                 else
                     for i in $(seq 1 "$(nproc)"); do
                         ( while :; do :; done ) &
