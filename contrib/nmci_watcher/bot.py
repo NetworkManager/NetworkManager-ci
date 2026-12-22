@@ -1195,10 +1195,17 @@ def poll_threads(slack, threads, bot_id, args, webhook) -> None:
                     action = route_message(
                         f"{context}The developer writes: {text}", args
                     )
+                    log.info(
+                        "router action in %s: %s", parent_ts, action
+                    )
                     cmd = action_to_command(action) if action else None
                     if cmd is None:
                         log.info("no action for thread reply: %s", text)
                         continue
+                    if cmd["cmd"] == "analyze" and not cmd.get("instruction"):
+                        # a free-form thread reply routed to analyze IS the
+                        # developer's focus - always pass it to the agent
+                        cmd["instruction"] = text
             if not cmd.get("test") and test:
                 # "this" = the test of the thread
                 cmd["test"] = test
