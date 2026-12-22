@@ -575,7 +575,7 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
                 return
             if text.startswith("_note: "):
                 CURRENT["last_note"] = {
-                    "text": text[len("_note: ") :],
+                    "text": text[len("_note: ") :].rstrip("_").strip(),
                     "ts": time.time(),
                 }
                 log.info("analyze: %s", text)
@@ -987,7 +987,7 @@ def dispatch(cmd, args, webhook, reply) -> None:
                 CURRENT["last_progress"] = {"text": text, "ts": time.time()}
                 reply(text)
 
-            pulse_stop = _start_pulse(job_reply)
+            pulse_stop = _start_pulse(reply)
             try:
                 execute(cmd, args, webhook, job_reply)
             except Exception:  # noqa: BLE001 - the thread must never die silently
@@ -1065,11 +1065,14 @@ def pulse_text() -> str:
     note = CURRENT.get("last_note") or {}
     if note.get("text"):
         age_n = max(0, int(time.time() - note.get("ts", time.time())) // 60)
-        parts.append(f"\n:memo: {note['text']} ({age_n} min ago)")
+        note_line = f"\n:memo: {note['text']} ({age_n} min ago)"
+    else:
+        note_line = ""
     if not parts:
         return ""
     age = int(time.time() - (CURRENT["started"] or time.time())) // 60
-    return f":hourglass: {CURRENT['desc']} — {age} min: " + ", ".join(parts)
+    head = f":hourglass: {CURRENT['desc']} — {age} min: " + ", ".join(parts)
+    return head.rstrip(", ") + note_line
 
 
 def _start_pulse(reply) -> threading.Event:

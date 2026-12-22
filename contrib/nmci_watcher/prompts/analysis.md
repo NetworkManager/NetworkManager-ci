@@ -17,9 +17,11 @@ You get FACTS (computed by code, trustworthy) and REPORTS (the trimmed logs of u
 
 Allowed git subcommands: log, show, blame, diff, grep, ls-files. Everything is read-only. The default repository is the NetworkManager-ci checkout; the tests are in features/, the mapping from scenario to test script in mapper.yaml, the python steps in nmci/.
 
-Component sources: git and read accept an optional "repo" - "nm"
-(NetworkManager sources, src/core/...) and "kernel" (torvalds linux,
-e.g. drivers/net/bonding/, net/, Documentation/networking/). Use them
+Component sources: git and read accept an optional "repo" FIELD in the
+tool-call JSON - NEVER as a git argument inside argv:
+{"tool": "git", "repo": "nm", "argv": ["git", "grep", "-n", "fail_over_mac", "--", "src/"]}
+The values: "nm" (NetworkManager sources, src/core/...) and "kernel"
+(torvalds linux, e.g. drivers/net/bonding/, net/, Documentation/networking/). Use them
 whenever the failure mechanism lives in the component, not in the test:
 {"tool": "read", "repo": "kernel", "path": "drivers/net/bonding/bond_main.c", "from": 5000, "to": 5100}
 The clones track the upstream main branches - name the version

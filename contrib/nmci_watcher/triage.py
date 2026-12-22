@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -97,9 +98,11 @@ class Client:
                 )
             except requests.RequestException as exc:
                 last = f"request failed: {type(exc).__name__}"
+                logging.warning("model call retrying: %s", last)
                 continue
             if resp.status_code in RETRY_STATUS:
                 last = f"HTTP {resp.status_code}"
+                logging.warning("model call retrying: %s", last)
                 continue
             if resp.status_code != 200:
                 raise ModelError(f"HTTP {resp.status_code}")
