@@ -24,6 +24,13 @@ Investigate like a developer:
 - Did OTHER tests fail in the same build (see FACTS)? One isolated failure
   points at this test's own logic or a per-feature regression; several failures
   across unrelated features point at shared setup/tag breakage or infrastructure.
+- The FACTS include a PASSING run of the same test (same job, newest passing
+  build) with its report url. Diff it against the failing runs: which step took
+  longer, what differed in the state before the scenario, what the NM journal
+  did differently. Use the report tool to pull sections of the passing report
+  (e.g. its "Status Before Scenario" or poll outputs) when needed - a failure
+  that only differs by TIMING is a race, one that differs by STATE is pollution
+  or a version change.
 - Is the test right? Check the expectations in the scenario and the steps the test script runs.
 - Is a version gate (@ver/...) wrong, or does it match a stream where the fix is not present (el9 vs el9_9 etc.)?
 - Only when you cannot decide: answer unknown.

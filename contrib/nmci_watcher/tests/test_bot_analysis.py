@@ -518,3 +518,71 @@ def test_report_tool_runs_the_skill_script(tmp_path, monkeypatch):
             "Status Before Scenario",
         ]
     ]
+
+
+def test_passing_run_comparison(tmp_path, monkeypatch):
+    """The analysis gets the newest PASSING build's per-test report so the
+    model can diff it against the failing runs (timing vs state)."""
+    import types
+
+    class B:
+        def __init__(self, id, failures, status):
+            self.id, self.failures, self.status = id, failures, status
+
+    cache = types.SimpleNamespace(
+        builds=[
+            B(2876, {"ipv6_x": {}}, "SUCCESS"),  # failing for our test
+            B(2875, {"other": {}}, "SUCCESS"),  # passing, newest
+            B(2874, {}, "UNSTABLE"),  # passing too, older
+        ]
+    )
+
+    class Info:
+        artifact_urls = {
+            2876: (
+                "https://desktop-ci.spice.lab.eng.brq2.redhat.com/job/"
+                "thing/2876/artifact/artifacts/"
+                "FAIL_report_NetworkManager-ci_Test0040_ipv6_x.html"
+            )
+        }
+
+    args = types.SimpleNamespace(verify_tls=False)
+    fetched = []
+
+    def fake_fetch(url, verify_tls=False, timeout=120):
+        fetched.append(url)
+        if url.endswith("/artifact/artifacts/"):
+            return '<a href="report_NetworkManager-ci_Test0040_ipv6_x.html">x</a>'
+        return "<html>report</html>"
+
+    monkeypatch.setattr(analysis.report_fetch, "fetch_html", fake_fetch)
+
+    class FakeExcerpt:
+        nm_version = "1.59.3"
+        commands = "(1) exit 0 in 2s: nmcli device show bond0"
+        journal = "<info> bond activated"
+
+    monkeypatch.setattr(
+        analysis.report_fetch, "make_excerpt", lambda html: FakeExcerpt()
+    )
+
+    p = analysis._passing_run(cache, Info(), "ipv6_x", args)
+    # the newest build where the test passed is 2875
+    assert p["build"] == 2875
+    assert "Test0040_ipv6_x.html" in p["url"]
+    assert "2875" in p["url"]
+    assert p["nm_version"] == "1.59.3"
+    # the listing was fetched first, then the report itself
+    assert fetched[0].endswith("2875/artifact/artifacts/")
+    assert fetched[1].endswith("Test0040_ipv6_x.html")
+
+    # no passing build at all -> None, not a crash
+    only_failing = types.SimpleNamespace(builds=[B(2876, {"ipv6_x": {}}, "SUCCESS")])
+    assert analysis._passing_run(only_failing, Info(), "ipv6_x", args) is None
+
+    # a broken listing -> None, not a crash
+    def broken_fetch(url, verify_tls=False, timeout=120):
+        raise analysis.report_fetch.FetchError("boom")
+
+    monkeypatch.setattr(analysis.report_fetch, "fetch_html", broken_fetch)
+    assert analysis._passing_run(cache, Info(), "ipv6_x", args) is None

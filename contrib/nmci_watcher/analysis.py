@@ -123,6 +123,47 @@ def parse_json_block(text: str) -> Optional[dict]:
     return obj if isinstance(obj, dict) else None
 
 
+def _passing_run(cache, info, test: str, args) -> Optional[dict]:
+    """The newest build where the test PASSED - the model compares it
+    against the failing runs: what differed (timing, state, versions).
+
+    Every build keeps a per-test report_*.html in its artifacts (even
+    passing ones), so the same excerpt machinery applies.
+    """
+    try:
+        passing = [
+            b
+            for b in cache.builds
+            if test not in b.failures and b.status in ("SUCCESS", "UNSTABLE")
+        ]
+        passing.sort(key=lambda b: b.id, reverse=True)
+        if not passing or not info.artifact_urls:
+            return None
+        # a failing report url carries the job base: .../job/<job>/<build>/artifact/artifacts/FAIL_report_...
+        any_url = sorted(info.artifact_urls.values())[-1]
+        base = re.sub(r"/\d+/artifact/artifacts/.*$", "", any_url)
+        listing = report_fetch.fetch_html(
+            f"{base}/{passing[0].id}/artifact/artifacts/", args.verify_tls
+        )
+        m = re.search(
+            r'href="(report_NetworkManager-ci_Test\d+_' + re.escape(test) + r'\.html)"',
+            listing,
+        )
+        if not m:
+            return None
+        url = f"{base}/{passing[0].id}/artifact/artifacts/{m.group(1)}"
+        excerpt = report_fetch.make_excerpt(report_fetch.fetch_html(url, args.verify_tls))
+        return {
+            "build": passing[0].id,
+            "nm_version": excerpt.nm_version,
+            "commands": excerpt.commands[:1200],
+            "journal": excerpt.journal[:1500],
+            "url": url,
+        }
+    except (report_fetch.FetchError, AttributeError, ValueError, OSError):
+        return None
+
+
 def gather_evidence(test: str, args) -> dict:
     """Everything the analysis starts from: occurrences, errors, git context."""
     import collect
@@ -168,6 +209,9 @@ def gather_evidence(test: str, args) -> dict:
             entry["other_failures"] = sorted(
                 t for t in failing[0].failures if t != test
             )[:20]
+        entry["passing"] = _passing_run(
+            cache, info, test, args
+        )
         evidence["occurrences"].append(entry)
     if not evidence["occurrences"]:
         raise AnalysisError(f"test {test} was not found failing in any cache")
@@ -207,6 +251,22 @@ def initial_facts(evidence: dict, repo: str) -> List[str]:
                 "  - OTHER tests failing in the newest failing build: "
                 + ", ".join(occ["other_failures"])
             )
+        p = occ.get("passing")
+        if p:
+            lines.append(
+                f"  - PASSING run for comparison: build #{p['build']} "
+                f"(report {p['url']})"
+            )
+            lines.append(
+                "    Compare it with the failing runs: which step took "
+                "longer, which state differed before the scenario, what "
+                "the NM journal did differently. Fetch its sections with "
+                "the report tool when the excerpt below is not enough."
+            )
+            lines.append(f"    passing NM version: {p['nm_version']}")
+            if p["commands"]:
+                lines.append("    passing failed/poll commands:")
+                lines += ["      " + l for l in p["commands"].splitlines()[:10]]
         versions = sorted(
             {r["nm_version"] for r in occ["reports"].values() if r["nm_version"]}
         )
