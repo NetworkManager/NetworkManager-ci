@@ -586,3 +586,11 @@ def test_passing_run_comparison(tmp_path, monkeypatch):
 
     monkeypatch.setattr(analysis.report_fetch, "fetch_html", broken_fetch)
     assert analysis._passing_run(cache, Info(), "ipv6_x", args) is None
+
+
+def test_action_to_command_verify():
+    assert bot.action_to_command({"action": "verify", "test": "t_x"}) == {
+        "cmd": "verify",
+        "test": "t_x",
+        "attempts": None,
+    }

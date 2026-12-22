@@ -69,6 +69,7 @@ RE_PROGRESS = re.compile(
 )
 RE_STOP = re.compile(r"^stop[\s.!]*$", re.I)
 RE_RELEASE = re.compile(r"^release\s+[`]?([\w.-]+)[`]?", re.I)
+RE_VERIFY = re.compile(r"^verify\s+[`]?([\w.-]+)[`?]?(?:\s+(\d+)x?)?", re.I)
 RE_REPRO = re.compile(
     r"^repro(?:duce)?\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.-]+)[`]?",
     re.I,
@@ -180,6 +181,13 @@ def parse_command(text: str) -> Optional[dict]:
     if m:
         test = None if m.group(1).lower() == "this" else m.group(1)
         return {"cmd": "release", "test": test}
+    m = RE_VERIFY.match(text)
+    if m:
+        test = None if m.group(1).lower() == "this" else m.group(1)
+        attempts = int(m.group(2)) if m.group(2) else None
+        if attempts is not None and not 1 <= attempts <= 500:
+            return None
+        return {"cmd": "verify", "test": test, "attempts": attempts}
     m = RE_UNSUPPRESS.match(text)
     if m:
         return {"cmd": "unsuppress", "test": m.group(1)}
@@ -388,6 +396,12 @@ def action_to_command(action: dict) -> Optional[dict]:
             "test": action.get("test", ""),
             "mr": bool(action.get("want_mr")),
         }
+    if kind == "verify":
+        return {
+            "cmd": "verify",
+            "test": action.get("test", ""),
+            "attempts": None,
+        }
     if kind == "analyze":
         return {
             "cmd": "analyze",
@@ -528,6 +542,64 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
             reply("Release what? Write e.g. `release <test>`.")
             return
         reply(repro.release_machine(cmd["test"], args, progress=lambda t: reply(t)))
+    elif cmd["cmd"] == "verify":
+        import repro
+
+        if not cmd.get("test"):
+            reply("Verify what? Write e.g. `verify <test>` (or `verify <test> 20x`).")
+            return
+        st = _st(args)
+        stored = st.get_analysis(cmd["test"])
+        if not stored or not stored.get("proposed_fix"):
+            reply(
+                f"No fix to verify for `{cmd['test']}` — run "
+                f"`analyze and do MR for {cmd['test']}` first."
+            )
+            return
+        previous = st.get_repro(cmd["test"]) or {}
+        stress = previous.get("round") == "stress"
+        attempts = cmd.get("attempts") or repro.VERIFY_ATTEMPTS
+        load_note = " under load" if stress else ""
+        reply(
+            f"Verifying the proposed fix for `{cmd['test']}`: {attempts} runs "
+            f"with the fix{load_note}. This can take hours - say `stop` to cancel."
+        )
+        try:
+            result = repro.verify_test(
+                cmd["test"],
+                args,
+                stored["proposed_fix"],
+                stress=stress,
+                attempts=attempts,
+                compose_hint=previous.get("compose"),
+                progress=lambda text: reply(text),
+                stop=_stop_flag(),
+            )
+        except repro.analysis.Stopped as exc:
+            reply(f":octagonal_sign: Verification of `{cmd['test']}` {exc}.")
+            return
+        except Exception as exc:  # noqa: BLE001
+            log.exception("verify failed")
+            reply(f"Verification failed: `{type(exc).__name__}: {exc}`")
+            return
+        if result["fix_holds"]:
+            reply(
+                f":white_check_mark: *fix holds*: `{cmd['test']}` passed "
+                f"{attempts} runs with the fix{load_note} — the draft MR "
+                "is ready for review."
+            )
+        else:
+            passed = (
+                f"after {result['attempts']} passing run(s)"
+                if result["attempts"] is not None
+                else "(first run)"
+            )
+            reply(
+                f":rotating_light: *fix does NOT hold*: `{cmd['test']}` failed "
+                f"{passed}{load_note}. Details in the artifacts "
+                f"{repro.ARTIFACTS_URL}/{result['request_id']}/ - say "
+                f"`analyze {cmd['test']}` to dig deeper."
+            )
     elif cmd["cmd"] == "repro":
         import repro
 
@@ -580,6 +652,7 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
                 "reproduced": result["reproduced"],
                 "host": result["host"],
                 "compose": result["compose"],
+                "round": result.get("round"),
             },
         )
         st.save()
@@ -677,7 +750,7 @@ CURRENT = {
     "stop": threading.Event(),
     "last_progress": None,
 }
-LONG_COMMANDS = {"analyze", "repro", "mr"}
+LONG_COMMANDS = {"analyze", "repro", "mr", "verify"}
 
 
 def _busy() -> bool:

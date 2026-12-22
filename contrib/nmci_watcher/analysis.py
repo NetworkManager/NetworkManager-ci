@@ -152,7 +152,9 @@ def _passing_run(cache, info, test: str, args) -> Optional[dict]:
         if not m:
             return None
         url = f"{base}/{passing[0].id}/artifact/artifacts/{m.group(1)}"
-        excerpt = report_fetch.make_excerpt(report_fetch.fetch_html(url, args.verify_tls))
+        excerpt = report_fetch.make_excerpt(
+            report_fetch.fetch_html(url, args.verify_tls)
+        )
         return {
             "build": passing[0].id,
             "nm_version": excerpt.nm_version,
@@ -209,9 +211,7 @@ def gather_evidence(test: str, args) -> dict:
             entry["other_failures"] = sorted(
                 t for t in failing[0].failures if t != test
             )[:20]
-        entry["passing"] = _passing_run(
-            cache, info, test, args
-        )
+        entry["passing"] = _passing_run(cache, info, test, args)
         evidence["occurrences"].append(entry)
     if not evidence["occurrences"]:
         raise AnalysisError(f"test {test} was not found failing in any cache")

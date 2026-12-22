@@ -43,6 +43,10 @@ TF_GIT_REF = "vb/nmci-watcher"
 TF_PLAN = "watcher-repro"
 TF_API = "https://api.dev.testing-farm.io/v0.1"
 MAX_ATTEMPTS = 10
+# fix verification: 50 runs of the test with the fix applied; must fit
+# the TF pipeline limit (720 min)
+VERIFY_ATTEMPTS = 50
+VERIFY_TIMEOUT = 12 * 60 * 60
 # provisioning (until the pipeline reaches the guest) + prepare (packages,
 # NM copr, vethsetup, envsetup) + the sanity pass
 PROVISION_TIMEOUT = 90 * 60
@@ -196,6 +200,11 @@ def tf_request(
     argv = [
         tf_binary(),
         "request",
+        # the plan publishes every attempt's report_*.html on the guest
+        # (httpd :8080) - open the port so the developer and the bot can
+        # browse the per-attempt reports while the machine is reserved
+        "--security-group-rules",
+        "tcp:0.0.0.0/0:8080",
         "--git-url",
         TF_GIT_URL,
         "--git-ref",
@@ -612,6 +621,11 @@ def repro_test(test: str, args, progress=None, stop=None) -> dict:
                 "`analyze this` to investigate on it, or `release this` "
                 "to free it now."
             )
+            if result["host"]:
+                progress(
+                    f":page_facing_up: per-attempt reports: "
+                    f"http://{result['host']}:8080/"
+                )
         _keep_machine(args, result)
         return result
     finally:
@@ -623,7 +637,15 @@ def repro_test(test: str, args, progress=None, stop=None) -> dict:
 
 
 def _watch_pipeline(
-    token, request_id, test, failure, params, compose, progress=None, stop=None
+    token,
+    request_id,
+    test,
+    failure,
+    params,
+    compose,
+    progress=None,
+    stop=None,
+    timeout: int = LOOP_TIMEOUT,
 ) -> dict:
     """Poll the request until the loop in the pipeline delivers a verdict."""
     watch = PipelineWatch(request_id)
@@ -676,7 +698,7 @@ def _watch_pipeline(
                     )
                 # provisioning + prepare are done, the loop phase (up to
                 # MAX_ATTEMPTS test runs) gets its own deadline
-                deadline = time.time() + LOOP_TIMEOUT
+                deadline = time.time() + timeout
         verdict = parse_verdict(watch)
         if verdict:
             if verdict.get("error"):
@@ -872,6 +894,10 @@ def investigate_on_machine(
         f"- NetworkManager on the machine: {nm_version or 'unknown'}",
         "- the test ran from /root/NetworkManager-ci with ./test_run.sh",
         "- the machine is disposable and reserved for this investigation",
+        "- EVERY attempt left a report in /tmp/report_*.html (fresh ones"
+        " also copied to the httpd root): list /var/www/html or use"
+        " curl on localhost:8080 for the per-attempt reports and"
+        " compare the failing attempt with the passing ones",
     ]
     if result.get("round") == "stress":
         idle = result.get("idle_attempts")
@@ -905,3 +931,90 @@ def investigate_on_machine(
         except Exception as exc:  # noqa: BLE001
             answer["mr_error"] = f"{type(exc).__name__}: {exc}"
     return answer
+
+
+def verify_test(
+    test: str,
+    args,
+    fix: dict,
+    stress: bool = False,
+    attempts: int = VERIFY_ATTEMPTS,
+    compose_hint: Optional[str] = None,
+    progress=None,
+    stop=None,
+) -> dict:
+    """Verify a proposed fix: run the test `attempts` times on a fresh
+    machine with the fix applied (the verify branch carries the watcher
+    plan AND the fix). All runs passing = the fix holds; a failure means
+    it does not. The machine is always released - verification is not
+    an investigation."""
+    import gitlab_mr
+
+    token = read_token()
+    if not token:
+        raise ReproError("no Testing Farm token found")
+    if progress:
+        progress(
+            ":scroll: creating the verification branch (vb/nmci-watcher + the fix)…"
+        )
+    branch = gitlab_mr.create_verify_branch(
+        test, fix["file"], fix["old_text"], fix["new_text"]
+    )
+    if progress:
+        progress(f":white_check_mark: verification branch `{branch}` created")
+    source = _make_source(args)
+    try:
+        failure = find_latest_failure(test, source)
+        params = job_params(failure["beaker_job"])
+        compose = resolve_compose(token, params["compose"])
+        copr = params["nm_copr"]
+    except ReproError:
+        # the failure may have healed since - verify on the compose the
+        # repro used, or the newest RHEL-10 updates stream
+        import smoke as _smoke
+
+        compose = compose_hint or _smoke.pick_compose(token)
+        params = {"compose": compose, "nm_copr": None}
+        copr = None
+        if progress:
+            progress(
+                f":warning: {test} is not failing in the cache anymore - "
+                f"verifying on {compose}"
+            )
+    if progress:
+        load_note = " under load" if stress else ""
+        progress(
+            f":wind_chime: provisioning {compose} - the test runs {attempts}x "
+            f"with the fix{load_note} (can take hours, say `stop` to cancel)…"
+        )
+    request_id = tf_request(
+        token,
+        compose,
+        test,
+        nm_copr=copr,
+        max_attempts=attempts,
+        stress=stress,
+        git_ref=branch,
+    )
+    try:
+        result = _watch_pipeline(
+            token,
+            request_id,
+            test,
+            {"project_name": "verify", "build_id": 0},
+            params,
+            compose,
+            progress=progress,
+            stop=stop,
+            timeout=VERIFY_TIMEOUT,
+        )
+        result["branch"] = branch
+        result["stress"] = stress
+        # inverted semantics: the loop caps out (all tests pass) = the
+        # fix holds; the test failing = it does not
+        result["fix_holds"] = not result["reproduced"]
+        return result
+    finally:
+        tf_cancel(token, request_id)
+        if progress:
+            progress(":recycle: Testing Farm request cancelled, machine released")

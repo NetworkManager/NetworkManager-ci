@@ -650,8 +650,12 @@ def test_watcher_repro_plan_file_plumbs_the_verdict():
     # the testbed steps copied from the nightly (plan/main.fmf)
     assert "prepare/vethsetup.sh check" in plan
     assert "prepare/envsetup.sh setup first_test_setup" in plan
-    # the loop must fit the duration; the exit code is the fallback verdict
-    assert "duration: 3h" in plan
+    # the loop must fit the duration (12h = the TF pipeline limit, the
+    # verify round runs up to 50 tests); the exit code is the fallback verdict
+    assert "duration: 12h" in plan
+    # the per-attempt reports are served on the guest (pbl)
+    assert "setup_pbl.py" in plan
+    assert "httpd" in plan
     assert "exit 1" in plan and "exit 0" in plan
 
 
@@ -910,3 +914,159 @@ def test_repro_test_no_retry_once_reproduced(tmp_path, monkeypatch):
     # reproduced on the idle machine: no stress round, nothing cancelled
     assert requests == [False]
     assert cancelled == []
+
+
+def test_verify_test_holds_and_releases(tmp_path, monkeypatch):
+    """Verify = the test must PASS N times with the fix; the machine is
+    always released and the verdict semantics are inverted."""
+    import gitlab_mr
+
+    monkeypatch.setattr(repro, "time", FakeTime())
+    monkeypatch.setattr(repro, "read_token", lambda *a, **kw: "token")
+    monkeypatch.setattr(
+        repro,
+        "find_latest_failure",
+        lambda test, source: {
+            "project": "p1",
+            "project_name": "p-one",
+            "build_id": 2866,
+            "beaker_job": "1200657777",
+        },
+    )
+    monkeypatch.setattr(
+        repro,
+        "job_params",
+        lambda job: {"compose": "RHEL-10.2-updates-20261216.1", "nm_copr": None},
+    )
+    monkeypatch.setattr(repro, "resolve_compose", lambda token, wanted: wanted)
+    monkeypatch.setattr(
+        gitlab_mr, "create_verify_branch", lambda *a, **kw: "vb/verify/ipv6_x-20261222"
+    )
+    requests = []
+
+    def fake_request(
+        token,
+        compose,
+        test,
+        nm_copr=None,
+        arch="x86_64",
+        max_attempts=None,
+        stress=False,
+        git_ref=None,
+    ):
+        requests.append(
+            {"max_attempts": max_attempts, "stress": stress, "git_ref": git_ref}
+        )
+        return "req-1"
+
+    monkeypatch.setattr(repro, "tf_request", fake_request)
+    monkeypatch.setattr(
+        repro,
+        "tf_status",
+        lambda token, request_id: {
+            "state": "running",
+            "host": None,
+            "stage": "",
+            "output": "[]",
+        },
+    )
+    logs = {
+        "req-1": PROVISIONING_LOG
+        + "SANITY_OK\n"
+        + "REPRO_RESULT attempts=50 reproduced=no round=clean\n"
+    }
+    monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: logs[request_id])
+    cancelled = []
+    monkeypatch.setattr(
+        repro, "tf_cancel", lambda token, request_id: cancelled.append(request_id)
+    )
+    result = repro.verify_test(
+        "ipv6_x",
+        _args(tmp_path),
+        fix={"file": "f", "old_text": "a", "new_text": "b"},
+        attempts=50,
+        stop=lambda: False,
+    )
+    # all 50 runs passed -> the fix holds; inverted verdict semantics
+    assert result["fix_holds"] is True
+    assert result["reproduced"] is False
+    assert result["branch"] == "vb/verify/ipv6_x-20261222"
+    # the request carried the verify branch + the attempt count
+    assert requests == [
+        {
+            "max_attempts": 50,
+            "stress": False,
+            "git_ref": "vb/verify/ipv6_x-20261222",
+        }
+    ]
+    # verification is not an investigation: machine always released
+    assert cancelled == ["req-1"]
+
+
+def test_verify_test_failing_run_means_the_fix_does_not_hold(tmp_path, monkeypatch):
+    import gitlab_mr
+
+    monkeypatch.setattr(repro, "time", FakeTime())
+    monkeypatch.setattr(repro, "read_token", lambda *a, **kw: "token")
+    monkeypatch.setattr(
+        repro,
+        "find_latest_failure",
+        lambda test, source: {
+            "project": "p1",
+            "project_name": "p-one",
+            "build_id": 2866,
+            "beaker_job": "1200657777",
+        },
+    )
+    monkeypatch.setattr(
+        repro,
+        "job_params",
+        lambda job: {"compose": "RHEL-10.2-updates-20261216.1", "nm_copr": None},
+    )
+    monkeypatch.setattr(repro, "resolve_compose", lambda token, wanted: wanted)
+    monkeypatch.setattr(
+        gitlab_mr, "create_verify_branch", lambda *a, **kw: "vb/verify/x"
+    )
+    monkeypatch.setattr(repro, "tf_request", lambda *a, **kw: "req-1")
+    monkeypatch.setattr(
+        repro,
+        "tf_status",
+        lambda token, request_id: {
+            "state": "running",
+            "host": None,
+            "stage": "",
+            "output": "[]",
+        },
+    )
+    logs = {
+        "req-1": PROVISIONING_LOG
+        + "SANITY_OK\n"
+        + "REPRO_RESULT attempts=7 reproduced=yes round=stress\n"
+    }
+    monkeypatch.setattr(repro, "tf_pipeline_log", lambda request_id: logs[request_id])
+    monkeypatch.setattr(repro, "tf_cancel", lambda t, r: None)
+    result = repro.verify_test(
+        "ipv6_x",
+        _args(tmp_path),
+        fix={"file": "f", "old_text": "a", "new_text": "b"},
+        stress=True,
+        stop=lambda: False,
+    )
+    assert result["fix_holds"] is False
+    assert result["reproduced"] is True
+    assert result["attempts"] == 7
+
+
+def test_parse_verify_command():
+    assert bot.parse_command("verify ipv6_x") == {
+        "cmd": "verify",
+        "test": "ipv6_x",
+        "attempts": None,
+    }
+    assert bot.parse_command("verify bond_active-backup_primary_set 20x") == {
+        "cmd": "verify",
+        "test": "bond_active-backup_primary_set",
+        "attempts": 20,
+    }
+    # absurd counts fall through to the router
+    assert bot.parse_command("verify ipv6_x 9999x") is None

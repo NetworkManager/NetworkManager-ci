@@ -70,18 +70,18 @@ def _request(
     return body
 
 
-def read_file_from_main(file_path: str, token: str) -> str:
+def read_file_from_main(file_path: str, token: str, ref: str = "main") -> str:
     quoted = urllib.parse.quote(file_path, safe="")
     body = _request(
         "GET",
         f"/projects/{_project_path()}/repository/files/{quoted}",
         token,
-        params={"ref": "main"},
+        params={"ref": ref},
     )
     try:
         return base64.b64decode(body["content"]).decode("utf-8")
     except (KeyError, ValueError) as exc:
-        raise GitlabError(f"cannot decode {file_path} from main") from exc
+        raise GitlabError(f"cannot decode {file_path} from {ref}") from exc
 
 
 def apply_edit(content: str, old_text: str, new_text: str) -> str:
@@ -158,3 +158,55 @@ def create_mr(
         },
     )
     return mr["web_url"]
+
+
+def verify_branch_name(test: str) -> str:
+    name = re.sub(r"[^\w.-]+", "-", test).strip("-")[:60]
+    return f"vb/verify/{name}-{datetime.date.today():%Y%m%d}"
+
+
+def create_verify_branch(
+    test: str,
+    file_path: str,
+    old_text: str,
+    new_text: str,
+    token: Optional[str] = None,
+    session: Optional[requests.Session] = None,
+) -> str:
+    """A throwaway branch for the fix-verification loop: based on
+    vb/nmci-watcher (it must carry the watcher-repro plan) with the
+    proposed test fix applied, so a Testing Farm request against it runs
+    the loop with BOTH the plan and the fix. No merge request."""
+    token = token or read_token()
+    if not token:
+        raise GitlabError(
+            "no GitLab token (env GITLAB_TOKEN or ~/.config/nmci-watcher/gitlab-token)"
+        )
+    content = read_file_from_main(file_path, token, ref="vb/nmci-watcher")
+    new_content = apply_edit(content, old_text, new_text)
+    branch = verify_branch_name(test)
+    _request(
+        "POST",
+        f"/projects/{_project_path()}/repository/branches",
+        token,
+        session,
+        data={"branch": branch, "ref": "vb/nmci-watcher"},
+    )
+    _request(
+        "POST",
+        f"/projects/{_project_path()}/repository/commits",
+        token,
+        session,
+        json={
+            "branch": branch,
+            "commit_message": f"watcher: verify fix for {test}",
+            "actions": [
+                {
+                    "action": "create" if content == "" else "update",
+                    "file_path": file_path,
+                    "content": new_content,
+                }
+            ],
+        },
+    )
+    return branch

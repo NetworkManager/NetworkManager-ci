@@ -36,6 +36,10 @@ prepare:
         - iproute
         - NetworkManager
         - stress-ng
+        - httpd
+        - python3-pyinotify
+        - python3-dbus
+        - python3-libselinux
     - name: install the NetworkManager build the failing nightly used
       # no `when: nmci_nm_copr != ""` here: tmt 1.81 evaluates `when`
       # against the fmf context only and never sees environment
@@ -56,6 +60,17 @@ prepare:
           key='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF4ajG1xvM+GEkoCK2pgM98uGgQf9Vjzbf2Zz6XgSmDW nmci-watcher'
           grep -qF "$key" /root/.ssh/authorized_keys 2>/dev/null || echo "$key" >> /root/.ssh/authorized_keys
           chmod 600 /root/.ssh/authorized_keys
+    - name: publish behave logs (httpd on 8080)
+      # run/publish_behave_logs watches /tmp for report_*.html - every
+      # attempt of the loop writes one - and serves them at
+      # http://<guest>:8080/ with a per-run timestamp. Non-fatal: a pbl
+      # problem must never break the repro itself.
+      how: shell
+      script: |
+          mkdir -p /etc/firewalld/services /etc/firewalld/policies /var/www/html
+          cd "$TMT_TREE/run/publish_behave_logs" && \
+          python3 setup_pbl.py || \
+          echo "PBL_SETUP_FAILED (non-fatal): reports will not be served on :8080"
     - name: vethsetup
       how: shell
       script:
@@ -73,8 +88,10 @@ discover:
     how: shell
     tests:
         - name: repro-loop
-          # up to 10 runs of the test; the default 1h is too short
-          duration: 3h
+          # up to 50 runs in the verification round; must fit the TF
+          # pipeline limit (720 min). The bot gives up earlier for a
+          # plain repro (its own 3h deadline) and cancels the request.
+          duration: 12h
           test: |
             cd "$TMT_TREE"
             if [ -z "$nmci_repro_test" ]; then

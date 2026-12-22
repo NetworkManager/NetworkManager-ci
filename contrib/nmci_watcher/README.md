@@ -34,6 +34,7 @@ short or long — both work.
 | `repro <test>` | provisions a Testing Farm machine with the same compose and NM build as the failing nightly; the whole test loop runs IN the pipeline (`plan/watcher-repro.fmf`, the `repro-loop` test) and **the machine stays reserved** after the loop, reproduced or not (self-releases after the reservation time) |
 | `release <test>` | frees the machine a repro left reserved |
 | `make MR <test>` | draft MR from the fix the last analysis proposed |
+| `verify <test> [Nx]` | runs the test N times (default 50) on a fresh machine with the fix applied (a throwaway `vb/verify/...` branch carries the plan AND the fix); all runs pass = the fix holds; **under load** when the repro reproduced under load; the machine is released afterwards |
 | `<test> is solved` | hides the finding until it fails 3 builds in a row again |
 | `unsuppress <test>` | shows a suppressed test again |
 | `stop` | aborts what is running: analysis stops between rounds, provisioning is cancelled, the test loop is killed (the machine stays reserved) |
@@ -152,7 +153,12 @@ reproduce, the bot retries once with the machine under CPU/IO load
 (stress-ng, plan env `nmci_repro_stress=1`) - flaky failures are timing
 races and the nightly machines are never idle; a stress-round
 reproduction is reported as such and `analyze` then hunts the race on
-the live machine. The bot's public key is installed by the plan itself,
+the live machine.
+
+Every attempt's `report_*.html` is served on the machine itself
+(`run/publish_behave_logs`, httpd on port 8080, opened in the TF
+security group): `http://<guest>:8080/` lists the per-attempt reports
+with timestamps while the machine is reserved. The bot's public key is installed by the plan itself,
 so `analyze` can ssh into the machine that `--reserve` holds after a
 reproduction.
 

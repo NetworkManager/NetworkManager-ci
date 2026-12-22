@@ -165,6 +165,24 @@ early. Only error paths cancel the request. `stop` kills the loop over
 ssh so the machine stays reserved, or cancels the request during
 provisioning.
 
+Every attempt's `report_*.html` is served on the machine itself
+(`run/publish_behave_logs`, httpd on port 8080, opened via the request's
+`--security-group-rules`): `http://<guest>:8080/` lists the per-attempt
+reports with timestamps while the machine is reserved, and the on-machine
+analysis is told to compare the failing attempt with the passing ones.
+
+### Fix verification
+
+`verify <test> [Nx]` closes the analysis loop: it takes the fix the last
+analysis proposed, creates a throwaway `vb/verify/<test>-<date>` branch
+from `vb/nmci-watcher` (so the TF request runs with the watcher plan AND
+the fix), and runs the test N times (default 50, capped by the 12h plan
+duration and the TF pipeline limit) on a fresh machine - under load when
+the repro only reproduced under load. All runs passing means the fix
+holds and the draft MR is ready for review; a failing run means it does
+not, with the artifacts linked for a deeper `analyze`. The machine is
+always released - verification is not an investigation.
+
 
 ## Models (EnMaaS)
 

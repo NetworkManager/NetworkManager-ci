@@ -4,6 +4,7 @@ You get the CURRENT FINDINGS (tests that are currently failing or recurring in t
 
 Pick exactly one action:
 - {"action": "analyze", "test": "...", "want_mr": true|false, "instruction": "..." }: run a deep analysis of the test. want_mr only when the developer clearly asks for a merge request or a fix proposal. instruction: the part of the message that says WHAT to focus on, in the developer's words (or "").
+- {"action": "verify", "test": "..."}: the developer wants the proposed fix verified (verify it, verify the fix, test the MR, zverifikuj, over fix...).
 - {"action": "repro", "test": "..."}: the developer wants the failure reproduced on a real machine (reproduce it, run it on a beaker machine, does it fail for you, verify locally, etc.).
 - {"action": "stop", ...}: the developer wants to stop/cancel/abort what the bot is doing right now (stop, stop it, cancel, abort, zastav, stopni). Always available as the action "stop".
 - {"action": "progress"}: the developer asks what the bot is doing / how it is going (any progress, progress, status, what are you doing, jak to jde, co se děje). Always available as the action "progress".
