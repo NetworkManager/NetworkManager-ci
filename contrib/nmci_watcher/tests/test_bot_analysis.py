@@ -758,3 +758,67 @@ def test_humanize_step():
         bot._humanize_step(":mag: gathering evidence for `bond_x`…")
         == ":mag: gathering evidence for `bond_x`…"
     )
+
+
+def test_repo_root_sandbox(tmp_path, monkeypatch):
+    """git/read accept "repo": nmci|nm|kernel; unknown repos and missing
+    clones must fail with a clear error, not an escape."""
+    assert analysis.repo_root(None, "/nmci") == "/nmci"
+    assert analysis.repo_root("nmci", "/nmci") == "/nmci"
+    monkeypatch.setitem(analysis.SOURCE_REPOS, "nm", str(tmp_path))
+    assert analysis.repo_root("nm", "/nmci") == str(tmp_path)
+    monkeypatch.setitem(analysis.SOURCE_REPOS, "kernel", "/nonexistent")
+    try:
+        analysis.repo_root("kernel", "/nmci")
+        assert False, "should raise"
+    except analysis.AnalysisError as exc:
+        assert "not available" in str(exc)
+    try:
+        analysis.repo_root("gibberish", "/nmci")
+        assert False, "should raise"
+    except analysis.AnalysisError as exc:
+        assert "unknown repo" in str(exc)
+
+
+def test_agent_loop_reads_component_sources(tmp_path, monkeypatch):
+    """The analysis can read NM/kernel sources - the bond race analysis
+    needed bond_main.c and nm-device-bond.c, none of which exist in the
+    NMCI checkout."""
+    import os
+    import subprocess as sp
+
+    nm = tmp_path / "sources" / "NetworkManager"
+    (nm / "src/core/devices").mkdir(parents=True)
+    sp.run(["git", "init", "-q", str(nm)], check=True)
+    (nm / "src" / "core" / "devices" / "nm-device-bond.c").write_text(
+        "static void\ndetach_port(NMDevice *device)\n{\n\t/* restore the MAC */\n}\n"
+    )
+    sp.run(
+        ["git", "-C", str(nm), "commit", "-q", "-am", "x", "--allow-empty"],
+        check=True,
+        env={
+            **os.environ,
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@t",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t",
+        },
+    )
+    monkeypatch.setitem(analysis.SOURCE_REPOS, "nm", str(nm))
+    monkeypatch.setitem(analysis.SOURCE_REPOS, "kernel", "/nonexistent")
+
+    answers = [
+        '{"tool": "read", "repo": "nm", "path": "src/core/devices/nm-device-bond.c", "from": 1, "to": 10}',
+        '{"tool": "read", "repo": "kernel", "path": "drivers/net/bonding/bond_main.c"}',
+        '{"tool": "git", "repo": "nm", "argv": ["git", "log", "--oneline"]}',
+        '{"root_cause": "ok", "category": "unknown", "confidence": "low", '
+        '"summary": "x", "evidence": [], "proposed_fix": null, "next_step": "x"}',
+    ]
+    client = FakeChat(answers, str(tmp_path))
+    analysis.agent_loop(client, "sys", "facts", "m")
+    # the NM source was read through the repo param
+    assert "detach_port" in client.received[1]
+    # the missing kernel clone is a clear error, not a crash or an escape
+    assert "not available" in client.received[2]
+    # git ran in the nm repo (its own history, not the nmci checkout)
+    assert "x" in client.received[3]

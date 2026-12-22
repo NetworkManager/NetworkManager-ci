@@ -53,6 +53,30 @@ class AnalysisError(Exception):
     pass
 
 
+# component source checkouts the agent can read besides the NMCI tree:
+# shallow daily-refreshed clones on the stats host (see systemd units).
+# "nmci" is the checkout the bot runs against (client.repo); the rest
+# resolve to these paths and return a clear error when missing.
+SOURCE_REPOS = {
+    "nm": os.path.expanduser("~/nmci-watch/sources/NetworkManager"),
+    "kernel": os.path.expanduser("~/nmci-watch/sources/linux"),
+}
+
+
+def repo_root(name: Optional[str], fallback: str) -> str:
+    """Resolve a tool call's "repo" to a filesystem root, sandboxed."""
+    if name in (None, "", "nmci"):
+        return fallback
+    if name not in SOURCE_REPOS:
+        raise AnalysisError(f"unknown repo {name!r}, use nmci (default), nm or kernel")
+    path = SOURCE_REPOS[name]
+    if not os.path.isdir(path):
+        raise AnalysisError(
+            f"the {name} source clone is not available on this host " f"({path})"
+        )
+    return path
+
+
 def run_tool(argv: List[str], repo: str) -> str:
     """Run one whitelisted git command in the repo, read-only."""
     if not argv:
@@ -467,10 +491,12 @@ def agent_loop(
                     )
                     continue
                 try:
-                    output = run_tool(argv, client.repo)
+                    output = run_tool(argv, repo_root(answer.get("repo"), client.repo))
                 except AnalysisError as exc:
                     output = f"ERROR: {exc}"
-                shown = " ".join(argv)
+                shown = " ".join(argv) + (
+                    f" [{answer.get('repo')}]" if answer.get("repo") else ""
+                )
             elif tool == "read":
                 path = answer.get("path")
                 if not isinstance(path, str):
@@ -479,7 +505,7 @@ def agent_loop(
                     try:
                         output = read_file_lines(
                             path,
-                            client.repo,
+                            repo_root(answer.get("repo"), client.repo),
                             int(answer.get("from", 1)),
                             int(answer.get("to", 200)),
                         )
@@ -487,6 +513,7 @@ def agent_loop(
                         output = f"ERROR: {exc}"
                 shown = (
                     f"read {path} lines {answer.get('from', 1)}-{answer.get('to', 200)}"
+                    + (f" [{answer.get('repo')}]" if answer.get("repo") else "")
                 )
             elif tool == "ssh" and ssh_host:
                 command = answer.get("command", "")
