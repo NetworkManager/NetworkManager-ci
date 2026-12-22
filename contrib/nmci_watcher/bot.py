@@ -41,17 +41,17 @@ log = logging.getLogger("nmci_watcher.bot")
 API = "https://slack.com/api"
 POLL_SECONDS = 60
 
-RE_SUPPRESS = re.compile(r"^(?:suppress\s+)?[`]?([\w.]+)[`]?\s+is\s+solved", re.I)
-RE_UNSUPPRESS = re.compile(r"^unsuppress\s+[`]?([\w.]+)[`]?", re.I)
-RE_SUPPRESS_CMD = re.compile(r"^suppress\s+[`]?([\w.]+)[`]?", re.I)
+RE_SUPPRESS = re.compile(r"^(?:suppress\s+)?[`]?([\w.-]+)[`]?\s+is\s+solved", re.I)
+RE_UNSUPPRESS = re.compile(r"^unsuppress\s+[`]?([\w.-]+)[`]?", re.I)
+RE_SUPPRESS_CMD = re.compile(r"^suppress\s+[`]?([\w.-]+)[`]?", re.I)
 RE_ANALYZE = re.compile(
-    r"^analyze\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?\s*(.*)",
+    r"^(?:analyze|analyse|analyzuj|analyzujte)\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.-]+)[`]?\s*(.*)",
     re.I,
 )
 RE_AGAIN = re.compile(r"\b(again|re-?run|fresh|znovu|je[sš]t[ěe] jednou)\b", re.I)
 RE_MR = re.compile(
     r"^(?:make|open|create|do)\s+(?:an?\s+)?(?:draft\s+)?(?:MR|merge\s+request)"
-    r"(?:\s+for)?\s+[`]?([\w.]+)[`]?",
+    r"(?:\s+for)?\s+[`]?([\w.-]+)[`]?",
     re.I,
 )
 RE_YES = re.compile(
@@ -68,9 +68,9 @@ RE_PROGRESS = re.compile(
     re.I,
 )
 RE_STOP = re.compile(r"^stop[\s.!]*$", re.I)
-RE_RELEASE = re.compile(r"^release\s+[`]?([\w.]+)[`]?", re.I)
+RE_RELEASE = re.compile(r"^release\s+[`]?([\w.-]+)[`]?", re.I)
 RE_REPRO = re.compile(
-    r"^repro(?:duce)?\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.]+)[`]?",
+    r"^repro(?:duce)?\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.-]+)[`]?",
     re.I,
 )
 
@@ -276,9 +276,7 @@ def findings_summary_for_router(args) -> Optional[str]:
             "Suppressed (hidden by the owner): "
             + ", ".join(detection.suppressed_hidden)
         )
-    return prefix + (
-        "\n".join(lines) or "(nothing failing and nothing recurring right now)"
-    )
+    return "\n".join(lines) or "(nothing failing and nothing recurring right now)"
 
 
 def route_message(text: str, args) -> Optional[dict]:
@@ -654,6 +652,16 @@ def run_bot(args) -> None:
                 dispatch(cmd, args, webhook, reply)
         except Exception:  # noqa: BLE001 - a bad command must never kill the bot
             log.exception("command handling failed")
+            # silence is the worst failure mode - tell the developer
+            try:
+                notify.send(
+                    webhook,
+                    ":rotating_light: sorry, that message failed to process "
+                    "- see ~/nmci-watch/bot.log on tools",
+                    thread_ts=msg["ts"],
+                )
+            except Exception:  # noqa: BLE001
+                pass
         try:
             poll_threads(slack, threads, bot_id, args, webhook)
         except Exception:  # noqa: BLE001 - a bad thread reply must never kill the bot

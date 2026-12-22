@@ -5,6 +5,17 @@ import gitlab_mr
 
 def test_parse_commands():
     assert bot.parse_command("help") == {"cmd": "help"}
+    # spelling variants must parse as the direct command, not fall into
+    # the model router (a live 'analyse <test>' once did)
+    assert bot.parse_command("analyse bond_active-backup_primary_set") == {
+        "cmd": "analyze",
+        "test": "bond_active-backup_primary_set",
+        "mr": False,
+        "instruction": None,
+        "again": False,
+    }
+    assert bot.parse_command("analyzuj ipv6_x")["cmd"] == "analyze"
+    assert bot.parse_command("analyzujte ipv6_x")["cmd"] == "analyze"
     assert bot.parse_command("?") == {"cmd": "help"}
     assert bot.parse_command("list") == {"cmd": "list"}
     assert bot.parse_command("Status") == {"cmd": "list"}
@@ -392,3 +403,60 @@ def test_format_result_mentions_fix_and_mr_error():
     text = analysis.format_result(result)
     assert "features/x.feature" in text and "old" in text and "new" in text
     assert "no GitLab token" in text
+
+
+def test_findings_summary_for_router(tmp_path, monkeypatch):
+    """The router context builder - crashed with NameError on its first
+    live use ('prefix' was never defined); it had no coverage at all."""
+    import detect as detect_mod
+
+    class Record:
+        project_name = "main-rhel10.x"
+
+        def __init__(self):
+            self.fails_in_window = 1
+            self.window_builds = 27
+
+    class Finding:
+        def __init__(self, test, failing):
+            self.test = test
+            self.currently_failing = failing
+            self.max_streak = 3
+            self.records = [Record()]
+            self.primary = Record()
+
+    class Detection:
+        def __init__(self, findings, suppressed):
+            self.findings = findings
+            self.suppressed_hidden = suppressed
+
+    monkeypatch.setattr(bot.collect, "collect", lambda source: {"statuses": []})
+    monkeypatch.setattr(
+        detect_mod,
+        "detect",
+        lambda statuses, seen, suppressed: Detection(
+            [
+                Finding("bond_active-backup_primary_set", True),
+                Finding("ipv6_multiple_default_routes_nexthop", False),
+            ],
+            ["stable_mem_consumption2"],
+        ),
+    )
+    args = type(
+        "Args",
+        (),
+        {"source": str(tmp_path), "verify_tls": True, "state_dir": str(tmp_path)},
+    )()
+    summary = bot.findings_summary_for_router(args)
+    assert "bond_active-backup_primary_set" in summary
+    assert "streak 3" in summary
+    assert "recurring" in summary
+    assert "stable_mem_consumption2" in summary
+
+    # nothing failing -> the note, not a crash
+    monkeypatch.setattr(
+        detect_mod,
+        "detect",
+        lambda statuses, seen, suppressed: Detection([], []),
+    )
+    assert "nothing failing" in bot.findings_summary_for_router(args)
