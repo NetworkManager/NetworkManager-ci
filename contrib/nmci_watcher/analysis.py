@@ -14,10 +14,8 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
-import time
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 import report_fetch
 import testinfo
@@ -190,9 +188,9 @@ def initial_facts(evidence: dict, repo: str) -> List[str]:
         )
         errors = {r["error"].strip() for r in occ["reports"].values() if r["error"]}
         if len(errors) > 1:
-            lines.append(f"  - the error text DIFFERS between the occurrences")
+            lines.append("  - the error text DIFFERS between the occurrences")
         elif errors:
-            lines.append(f"  - the error text is the same in every occurrence")
+            lines.append("  - the error text is the same in every occurrence")
         versions = sorted(
             {r["nm_version"] for r in occ["reports"].values() if r["nm_version"]}
         )

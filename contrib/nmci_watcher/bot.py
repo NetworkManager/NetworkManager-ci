@@ -28,7 +28,7 @@ import re
 import sys
 import threading
 import time
-from typing import Dict, List, Optional
+from typing import List, Optional
 
 import requests
 
@@ -330,7 +330,7 @@ def _offer_mr(test: str, result: dict, args, reply) -> None:
     st.keep_analysis(test, result)
     st.save()
     reply(
-        f"A fix was proposed. Say `make MR this` to open a draft merge "
+        "A fix was proposed. Say `make MR this` to open a draft merge "
         "request with it."
     )
 
@@ -352,7 +352,7 @@ def _repro_summary(result: dict) -> str:
     else:
         head = (
             f":tada: *`{result['test']}` did not reproduce* in "
-            f"{result['attempts'] if result['attempts'] is not None else MAX_ATTEMPTS} "
+            f"{result['attempts'] if result['attempts'] is not None else repro.MAX_ATTEMPTS} "
             f"attempts on {result['host']} ({result['compose']})."
         )
     parts = [head]
@@ -745,14 +745,11 @@ def _stop_everything(args, reply) -> None:
     # the daily watcher run is a separate service
     import subprocess
 
-    rc, out = (
-        subprocess.run(
-            ["systemctl", "--user", "is-active", "nmci-watcher.service"],
-            capture_output=True,
-            text=True,
-        ).returncode,
-        "",
-    )
+    rc = subprocess.run(
+        ["systemctl", "--user", "is-active", "nmci-watcher.service"],
+        capture_output=True,
+        text=True,
+    ).returncode
     if rc == 0:
         subprocess.run(
             ["systemctl", "--user", "stop", "nmci-watcher.service"],

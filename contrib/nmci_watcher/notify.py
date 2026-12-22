@@ -70,7 +70,6 @@ def build_message(
     """Return the Slack text, or None when there is nothing new."""
     if not (new or changed or resolved):
         return None
-    total = counts.get("failing", 0) + counts.get("recurring", 0)
     head = (
         f"*NMCI watcher {date}* — {counts.get('failing', 0)} failing, "
         f"{counts.get('recurring', 0)} recurring; "

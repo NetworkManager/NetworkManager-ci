@@ -121,7 +121,7 @@ def main(argv=None) -> int:
         rec = e["rec"]
         try:
             excerpt = report_fetch.make_excerpt(report_fetch.fetch_html(rec.report_url))
-        except report_fetch.FetchError as exc:
+        except report_fetch.FetchError:
             print(
                 "skip (report unavailable):",
                 rec.test,
