@@ -69,6 +69,7 @@ RE_PROGRESS = re.compile(
 )
 RE_STOP = re.compile(r"^stop[\s.!]*$", re.I)
 RE_RELEASE = re.compile(r"^release\s+[`]?([\w.-]+)[`]?", re.I)
+RE_NOTES = re.compile(r"^notes?\s+[`]?([\w.-]+)[`]?", re.I)
 RE_VERIFY = re.compile(r"^verify\s+[`]?([\w.-]+)[`?]?(?:\s+(\d+)x?)?", re.I)
 RE_REPRO = re.compile(
     r"^repro(?:duce)?\s+(?:and\s+(?:do|make|create|open)\s+(?:an?\s+)?(?:MR|merge\s+request)\s+(?:for\s+)?)?[`]?([\w.-]+)[`]?",
@@ -181,6 +182,9 @@ def parse_command(text: str) -> Optional[dict]:
     if m:
         test = None if m.group(1).lower() == "this" else m.group(1)
         return {"cmd": "release", "test": test}
+    m = RE_NOTES.match(text)
+    if m:
+        return {"cmd": "notes", "test": m.group(1)}
     m = RE_VERIFY.match(text)
     if m:
         test = None if m.group(1).lower() == "this" else m.group(1)
@@ -500,6 +504,8 @@ def action_to_command(action: dict) -> Optional[dict]:
             "test": action.get("test", ""),
             "attempts": None,
         }
+    if kind == "notes":
+        return {"cmd": "notes", "test": action.get("test", "")}
     if kind == "analyze":
         return {
             "cmd": "analyze",
@@ -601,6 +607,7 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
                 )
             else:
                 reply(analysis.format_result(result))
+                analysis.save_notes(cmd["test"], result, args.state_dir)
                 _offer_mr(cmd["test"], result, args, reply)
                 return
         st = _st(args)
@@ -639,6 +646,7 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
             reply(f"Analysis of `{cmd['test']}` failed: `{type(exc).__name__}: {exc}`")
             return
         reply(analysis.format_result(result))
+        analysis.save_notes(cmd["test"], result, args.state_dir)
         if result.get("mr_url"):
             reply(f"Draft merge request: {result['mr_url']}")
         else:
@@ -664,6 +672,18 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
             reply("Release what? Write e.g. `release <test>`.")
             return
         reply(repro.release_machine(cmd["test"], args, progress=lambda t: reply(t)))
+    elif cmd["cmd"] == "notes":
+        import analysis
+
+        notes = analysis.previous_notes(args.state_dir, cmd["test"])
+        if notes:
+            reply(
+                f"Notes for `{cmd['test']}` ({analysis.notes_path(args.state_dir, cmd['test'])}):\n{notes}"
+            )
+        else:
+            reply(
+                f"No notes for `{cmd['test']}` yet - they are written by every analysis."
+            )
     elif cmd["cmd"] == "verify":
         import repro
 

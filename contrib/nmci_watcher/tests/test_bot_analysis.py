@@ -954,3 +954,52 @@ def test_reset_context_tool(tmp_path):
     analysis.agent_loop(client2, "sys", "FACTS: the original facts", "m")
     assert "needs" in client2.received[2]  # the error, not a reset
     assert "TOOL OUTPUT" in client2.received[2]  # conversation intact
+
+
+def test_notes_compound_between_analyses(tmp_path):
+    """The analysis distillate lands in a per-test notes file and the
+    NEXT analysis of the same test starts from it (in the facts), not
+    from scratch - notes, not raw context."""
+    result = {
+        "test": "bond_x",
+        "category": "flaky",
+        "confidence": "medium",
+        "pattern": "bond keeps eth4's MAC after re-up",
+        "root_cause": "port-attach-order race",
+        "evidence": ["bond_main.c bond_enslave adopts first port MAC"],
+        "proposed_fix": None,
+        "next_step": "NM detach_port() restore",
+        "notes": "verified in bond_main.c:2040; ruled out active_slave "
+        "changes - MAC adoption precedes active-slave selection",
+    }
+    path = analysis.save_notes("bond_x", result, str(tmp_path))
+    assert path.endswith("notes/bond_x.md")
+    saved = open(path).read()
+    assert "bond_enslave adopts first port MAC" in saved
+    assert "bond_main.c:2040" in saved
+
+    # a second analysis appends, both entries stay
+    result2 = dict(result, category="nm_regression", notes="fix drafted")
+    analysis.save_notes("bond_x", result2, str(tmp_path))
+    saved2 = open(path).read()
+    assert saved2.count("## 20") == 2
+
+    # and the next analysis of the test sees them in its evidence
+    monkeypatch = None
+    prev = analysis.previous_notes(str(tmp_path), "bond_x")
+    assert "bond_main.c:2040" in prev
+    assert "fix drafted" in prev
+
+    # no notes yet -> None, not a crash
+    assert analysis.previous_notes(str(tmp_path), "other_test") is None
+
+
+def test_parse_notes_command():
+    assert bot.parse_command("notes bond_active-backup_primary_set") == {
+        "cmd": "notes",
+        "test": "bond_active-backup_primary_set",
+    }
+    assert bot.action_to_command({"action": "notes", "test": "t_x"}) == {
+        "cmd": "notes",
+        "test": "t_x",
+    }

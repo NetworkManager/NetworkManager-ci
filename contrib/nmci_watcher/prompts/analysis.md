@@ -64,6 +64,7 @@ When you know enough, answer with ONE JSON object and no other text:
  "category": "nm_regression|backport_or_gate|test_bug|environment|infra|flaky|unknown",
  "confidence": "low|medium|high",
  "root_cause": "2-4 sentences: what breaks, since when, and how the log shows it",
+ "notes": "distilled notes for FUTURE investigations of this test: what was verified and WHERE (exact file/line references in the test, NM and kernel sources), what was ruled out and why, where to look next - written so the next analysis or a human starts where this one ended",
  "summary": "one sentence for the merge request title",
  "evidence": ["exact line from FACTS, REPORTS or TOOL OUTPUT", "..."],
  "proposed_fix": {"file": "path/in/repo", "old_text": "exact lines", "new_text": "replacement"} or null,

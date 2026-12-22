@@ -198,7 +198,12 @@ def gather_evidence(test: str, args) -> dict:
 
     source = collect.Source(args.source, args.verify_tls)
     conf, _ = source.read("conf.js")
-    evidence = {"test": test, "occurrences": [], "scenarios": []}
+    evidence = {
+        "test": test,
+        "occurrences": [],
+        "scenarios": [],
+        "previous_notes": previous_notes(args.state_dir, test),
+    }
     for project in collect.parse_projects(conf):
         try:
             text, _ = source.read(f"cache/{project.project}.json")
@@ -304,6 +309,13 @@ def initial_facts(evidence: dict, repo: str) -> List[str]:
         )
         if s["commentary"]:
             lines.append(f"  - purpose: {s['commentary']}")
+    if evidence.get("previous_notes"):
+        lines.append(
+            "PREVIOUS ANALYSIS NOTES for this test (from earlier"
+            " investigations - build on them, do not re-verify what is"
+            " already verified unless the evidence contradicts it):"
+        )
+        lines.append(evidence["previous_notes"])
     if files:
         git_argv = [
             "git",
@@ -690,6 +702,61 @@ def analyze_test(
         except Exception as exc:  # noqa: BLE001 - report the failure, keep the analysis
             result["mr_error"] = f"{type(exc).__name__}: {exc}"
     return result
+
+
+NOTES_DIR = "notes"
+
+
+def notes_path(state_dir: str, test: str) -> str:
+    import re as _re
+
+    safe = _re.sub(r"[^\w.-]+", "-", test)[:100]
+    return os.path.join(state_dir, NOTES_DIR, safe + ".md")
+
+
+def save_notes(test: str, result: dict, state_dir: str) -> str:
+    """Append the analysis distillate to the per-test notes file.
+
+    Notes compound: future analyses of the same test load them into
+    their facts, and a human can read them straight - the raw
+    conversation context is never carried over.
+    """
+    import datetime
+
+    path = notes_path(state_dir, test)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    lines = [
+        f"\n## {datetime.date.today()} - {result.get('category', 'unknown')}"
+        f" ({result.get('confidence', 'low')})",
+        f"- pattern: {result.get('pattern') or '(not stated)'}",
+        f"- root cause: {result.get('root_cause', '?')}",
+    ]
+    for ev in (result.get("evidence") or [])[:6]:
+        lines.append(f"- evidence: {ev}")
+    fix = result.get("proposed_fix")
+    if fix:
+        lines.append(
+            f"- fix candidate: {fix.get('file')} - {fix.get('new_text', '')[:200]}"
+        )
+    if result.get("next_step"):
+        lines.append(f"- next step: {result['next_step']}")
+    if result.get("notes"):
+        lines.append(f"- notes: {result['notes']}")
+    with open(path, "a", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return path
+
+
+def previous_notes(state_dir: str, test: str, cap: int = 4000) -> Optional[str]:
+    """The accumulated notes for a test, newest visible, capped."""
+    try:
+        with open(notes_path(state_dir, test), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    if len(text) <= cap:
+        return text
+    return "(older notes cut)\n" + text[-cap:]
 
 
 def format_result(result: dict) -> str:
