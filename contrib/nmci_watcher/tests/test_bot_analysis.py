@@ -691,3 +691,31 @@ def test_status_in_a_thread_reports_only_that_test(tmp_path, monkeypatch):
     # a test the bot knows nothing about: not a crash, a clear note
     text = bot.test_status_text("other_test", str(tmp_path), str(tmp_path))
     assert "not in the current findings" in text
+
+
+def test_format_result_leads_with_the_failing_pattern():
+    """The pattern (where exactly it fails) is the first thing the
+    analysis states - before any cause hypothesis."""
+    result = {
+        "test": "bond_x",
+        "category": "flaky",
+        "confidence": "medium",
+        "pattern": (
+            "after bond re-up the MAC poll expects the primary eth1 MAC "
+            "but keeps seeing eth4's (12:61:...) for the whole 2s window; "
+            "passing runs never show the switch"
+        ),
+        "root_cause": "slave activation order race",
+        "evidence": [],
+        "proposed_fix": None,
+        "next_step": "verify",
+    }
+    text = analysis.format_result(result)
+    header = text.splitlines()[0]
+    assert "Analysis of `bond_x`" in header
+    # the pattern comes before the root cause
+    assert text.index("Failing pattern:") < text.index("Root cause:")
+    assert "12:61" in text
+    # answers without a pattern still render (older stored analyses)
+    del result["pattern"]
+    assert "Root cause" in analysis.format_result(result)

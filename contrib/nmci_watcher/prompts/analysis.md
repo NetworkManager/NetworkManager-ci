@@ -18,6 +18,11 @@ You get FACTS (computed by code, trustworthy) and REPORTS (the trimmed logs of u
 Allowed git subcommands: log, show, blame, diff, grep, ls-files. Everything is read-only. The repository is a NetworkManager-ci checkout; the tests are in features/, the mapping from scenario to test script in mapper.yaml, the python steps in nmci/.
 
 Investigate like a developer:
+- FIRST distill the PATTERN of the failure before any hypothesis: which
+  step/assert/poll exactly fails (with expected vs actual values), at which
+  point of the scenario, and what is COMMON to every failing occurrence and
+  ABSENT in the passing run. This pattern is the anchor - every later claim
+  must match it.
 - When did the test start failing? Compare with the git history of the scenario file, the mapper entry and the test script around that date.
 - Is the error the same in every occurrence (systematic) or different (flaky, race, timing)?
 - BEFORE blaming this scenario, check the environment state: fetch "(N) Status
@@ -47,7 +52,8 @@ Rules:
 - If the fix belongs in the test (test_bug, backport_or_gate with a wrong gate), propose an exact edit: the file (relative to the repository root), the exact old_text (a unique block of lines as they are in the file, copied with the read tool) and the new_text to replace it with.
 
 When you know enough, answer with ONE JSON object and no other text:
-{"category": "nm_regression|backport_or_gate|test_bug|environment|infra|flaky|unknown",
+{"pattern": "the exact failing signature FIRST: which step/poll/assertion fails, expected vs got, at which point - common to all failures, absent in the passing run",
+ "category": "nm_regression|backport_or_gate|test_bug|environment|infra|flaky|unknown",
  "confidence": "low|medium|high",
  "root_cause": "2-4 sentences: what breaks, since when, and how the log shows it",
  "summary": "one sentence for the merge request title",

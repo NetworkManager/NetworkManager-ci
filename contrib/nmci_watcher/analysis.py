@@ -613,8 +613,10 @@ def format_result(result: dict) -> str:
     lines = [
         f"*Analysis of `{result['test']}`* — {result.get('category', 'unknown')} "
         f"({result.get('confidence', 'low')})",
-        f"Root cause: {result.get('root_cause', '?')}",
     ]
+    if result.get("pattern"):
+        lines.append(f"Failing pattern: {result['pattern']}")
+    lines.append(f"Root cause: {result.get('root_cause', '?')}")
     for ev in result.get("evidence", [])[:6]:
         lines.append(f"• `{ev}`")
     fix = result.get("proposed_fix")
