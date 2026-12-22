@@ -1158,7 +1158,7 @@ def _offer_repro_after_analysis(test: str, args, reply) -> None:
     reply(
         f"Want to see it live? Say `yes` and I will reproduce "
         f"`{test}` on a disposable Testing Farm machine (30-90 min), "
-        "`no` to dismiss."
+        "`no` to dismiss. (The offer expires in 2 hours.)"
     )
 
 

@@ -83,7 +83,7 @@ class State:
             self.offers = {}
         self.offers[test] = {"kind": kind, "ts": time.time() if now is None else now}
 
-    def get_offer(self, test: str, max_age_hours: float = 24.0) -> Optional[dict]:
+    def get_offer(self, test: str, max_age_hours: float = 2.0) -> Optional[dict]:
         if not hasattr(self, "offers"):
             self.offers = {}
         offer = self.offers.get(test)
