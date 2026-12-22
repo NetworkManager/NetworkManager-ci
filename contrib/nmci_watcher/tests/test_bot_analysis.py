@@ -471,6 +471,12 @@ def test_report_tool_validates_url_and_options(tmp_path, monkeypatch):
     assert "ERROR" in out
     out = analysis.report_tool_run("not-a-url", ["--quick"])
     assert "ERROR" in out
+    # the c10s project reports live on the centos CI host
+    out = analysis.report_tool_run(
+        "https://jenkins-networkmanager.apps.ocp.cloud.ci.centos.org/job/x/artifact/y.html",
+        [],
+    )
+    assert "ERROR" in out  # missing script on this box, but the URL is allowed
     # write-capable / unknown flags are not whitelisted
     out = analysis.report_tool_run(
         "https://desktop-ci.spice.lab.eng.brq2.redhat.com/job/x/artifact/y.html",

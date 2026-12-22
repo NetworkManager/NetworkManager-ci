@@ -366,7 +366,9 @@ REPORT_TOOL_VALUE_FLAGS = (
     "--nm-section-regex",
     "--poll",
 )
-REPORT_URL_RE = re.compile(r"^https?://[\w.-]*\.(redhat\.com|testing\.farm)(:\d+)?/")
+REPORT_URL_RE = re.compile(
+    r"^https?://[\w.-]*\.(redhat\.com|testing\.farm|centos\.org)(:\d+)?/"
+)
 
 
 def report_tool_run(url: str, options) -> str:
