@@ -1301,7 +1301,8 @@
     @ver+=1.30
     @bond_active-backup_primary_set
     Scenario: nmcli - bond - options - mode set to active backup with primary device
-     * Note MAC address output for device "eth1" via ip command
+     # Both ports share the same cloned MAC, so the bond MAC does not depend
+     # on which port is enslaved first (fail_over_mac=follow, first port wins).
      * Add "bond" connection named "bond0" for device "nm-bond" with options
            """
            autoconnect no
@@ -1309,25 +1310,25 @@
            -- connection.autoconnect-slaves 1
            bond.options mode=active-backup,primary=eth1,miimon=100,fail_over_mac=2,primary=eth1
            """
-     * Add "ethernet" connection named "bond0.1" for device "eth4" with options "master nm-bond autoconnect no"
-     * Add "ethernet" connection named "bond0.0" for device "eth1" with options "master nm-bond autoconnect no"
+     * Add "ethernet" connection named "bond0.1" for device "eth4" with options "master nm-bond autoconnect no ethernet.cloned-mac-address 02:11:22:33:44:55"
+     * Add "ethernet" connection named "bond0.0" for device "eth1" with options "master nm-bond autoconnect no ethernet.cloned-mac-address 02:11:22:33:44:55"
      * Bring "up" connection "bond0"
      When "nm-bond:connected:bond0" is visible with command "nmcli -t -f DEVICE,STATE,CONNECTION device" in "40" seconds
      When "Bonding Mode: fault-tolerance \(active-backup\) \(fail_over_mac follow\)\s+Primary Slave: eth1 \(primary_reselect always\)\s+Currently Active Slave: eth1" is visible with command "cat /proc/net/bonding/nm-bond"
      When Check bond "nm-bond" link state is "up"
-     # VVV nm-bond has eth1's mac
-     When Noted value is visible with command "ip a s nm-bond" in "2" seconds
+     # VVV nm-bond has the cloned mac
+     When "link/ether 02:11:22:33:44:55" is visible with command "ip a s nm-bond" in "2" seconds
 
      * "Error" is not visible with command "nmcli device modify nm-bond +bond.options 'primary = eth4'"
      When "Bonding Mode: fault-tolerance \(active-backup\) \(fail_over_mac follow\)\s+Primary Slave: eth4 \(primary_reselect always\)\s+Currently Active Slave: eth4" is visible with command "cat /proc/net/bonding/nm-bond"
-     # VVV nm-bond has eth1's mac as changing primary should not change mac
-     When Noted value is visible with command "ip a s nm-bond" in "2" seconds
+     # VVV changing primary should not change bond mac
+     When "link/ether 02:11:22:33:44:55" is visible with command "ip a s nm-bond" in "2" seconds
 
      * "Error" is not visible with command "nmcli connection modify bond0 +bond.options 'active_slave = eth1' && nmcli device reapply nm-bond"
      When "nm-bond:connected:bond0" is visible with command "nmcli -t -f DEVICE,STATE,CONNECTION device" in "40" seconds
      When "Bonding Mode: fault-tolerance \(active-backup\) \(fail_over_mac follow\)\s+Primary Slave: eth1 \(primary_reselect always\)\s+Currently Active Slave: eth1" is visible with command "cat /proc/net/bonding/nm-bond"
-     # VVV nm-bond has eth1's mac
-     When Noted value is visible with command "ip a s nm-bond" in "2" seconds
+     # VVV nm-bond has the cloned mac
+     When "link/ether 02:11:22:33:44:55" is visible with command "ip a s nm-bond" in "2" seconds
 
      * Bring "down" connection "bond0.0"
      * Bring "down" connection "bond0.1"
@@ -1336,8 +1337,8 @@
      Then "nm-bond:connected:bond0" is visible with command "nmcli -t -f DEVICE,STATE,CONNECTION device" in "40" seconds
      Then "Bonding Mode: fault-tolerance \(active-backup\) \(fail_over_mac follow\)\s+Primary Slave: eth1 \(primary_reselect always\)\s+Currently Active Slave: eth1" is visible with command "cat /proc/net/bonding/nm-bond"
      Then Check bond "nm-bond" link state is "up"
-     # VVV nm-bond has eth1's mac
-     Then Noted value is visible with command "ip a s nm-bond" in "2" seconds
+     # VVV nm-bond has the cloned mac
+     Then "link/ether 02:11:22:33:44:55" is visible with command "ip a s nm-bond" in "2" seconds
 
 
     @bond_mode_balance_xor
