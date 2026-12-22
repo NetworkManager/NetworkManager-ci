@@ -1,0 +1,9 @@
+[Unit]
+Description=Rotate the nmci-watcher logs weekly
+
+[Timer]
+OnCalendar=Mon *-*-* 05:10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,6 @@
+[Unit]
+Description=Rotate the nmci-watcher logs weekly
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/logrotate --state %h/nmci-watch/.logrotate.state %h/nmci-watch/repo/contrib/nmci_watcher/systemd/nmci-watch-logs.logrotate.conf
