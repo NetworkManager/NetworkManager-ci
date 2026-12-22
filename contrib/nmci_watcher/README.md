@@ -31,7 +31,7 @@ short or long — both work.
 | `list` / `status` | what is currently failing or recurring, with verdicts |
 | `analyze <test>` | deep analysis: reports + git history (on the reserved machine with ssh, when one exists) → root cause + fix proposal |
 | `analyze and do MR for <test>` | same, plus a draft merge request for the proposed fix |
-| `repro <test>` | provisions a Testing Farm machine with the same compose and NM build as the failing nightly; the whole test loop runs IN the pipeline (`plan/watcher-repro.fmf`, the `repro-loop` test) and **the machine stays reserved** when it reproduces |
+| `repro <test>` | provisions a Testing Farm machine with the same compose and NM build as the failing nightly; the whole test loop runs IN the pipeline (`plan/watcher-repro.fmf`, the `repro-loop` test) and **the machine stays reserved** after the loop, reproduced or not (self-releases after the reservation time) |
 | `release <test>` | frees the machine a repro left reserved |
 | `make MR <test>` | draft MR from the fix the last analysis proposed |
 | `<test> is solved` | hides the finding until it fails 3 builds in a row again |

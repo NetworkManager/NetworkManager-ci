@@ -487,10 +487,13 @@ def repro_test(test: str, args, progress=None, stop=None) -> dict:
     The loop runs inside plan/watcher-repro (execute: script) - no ssh
     survives the envsetup network bounce, the tmt connect provision
     does. The bot only submits the request with the right environment
-    and offset-polls the pipeline log for the verdict. When the failure
-    reproduces, the machine is left installed and reserved (with the
-    failed state on it) and remembered in the state, so `analyze` can
-    continue on it; otherwise the request is cancelled.
+    and offset-polls the pipeline log for the verdict. The machine is kept
+    reserved on BOTH verdicts (the reservation runs inside the pipeline
+    anyway and self-releases after TF_RESERVATION_MINUTES): after a
+    reproduction `analyze` investigates the live failure state, after a
+    "not reproduced" it is a clean machine to poke around on. Only
+    error paths (no machine, no verdict, stop during provisioning)
+    cancel the request.
     stop() returning True aborts: during provisioning the Testing Farm
     request is cancelled, during the loop the loop is killed over ssh
     (the bot key is installed by the plan's prepare) so the machine
@@ -553,16 +556,23 @@ def repro_test(test: str, args, progress=None, stop=None) -> dict:
             for note in (result.get("conn_note"), result.get("detail")):
                 if note:
                     progress(f":warning: {note}")
-        if result["reproduced"]:
-            if progress:
-                progress(
-                    f":warning: the machine `{result['host']}` stays reserved — say "
-                    "`analyze this` to find the cause on it, or `release this` to free it."
-                )
-            _keep_machine(args, result)
+        # the machine is kept reserved on BOTH verdicts: the reservation
+        # runs inside the pipeline anyway (the reserve-system step holds
+        # the guest for TF_RESERVATION_MINUTES) and a machine where the
+        # test would not reproduce is exactly where one wants to poke
+        # around. It self-releases when the reservation expires.
+        if progress:
+            progress(
+                f":warning: the machine `{result['host']}` stays reserved "
+                f"(~{TF_RESERVATION_MINUTES} min from the loop end) — say "
+                "`analyze this` to investigate on it, or `release this` "
+                "to free it now."
+            )
+        _keep_machine(args, result)
         return result
     finally:
-        if not (result and result.get("reproduced")):
+        if not (result and result.get("request_id")):
+            # no verdict / stopped during provisioning: nothing to keep
             tf_cancel(token, request_id)
             if progress:
                 progress(":recycle: Testing Farm request cancelled, machine released")
@@ -705,6 +715,7 @@ def _keep_machine(args, result: dict) -> None:
             "project": result["project"],
             "build": result["build"],
             "attempts": result["attempts"],
+            "reproduced": result["reproduced"],
         },
     )
     st.save()

@@ -157,10 +157,13 @@ provisioning). The TF runner invokes tmt with `-v` only — test stdout
 does not stream, the guest-prefixed result line is the verdict (the
 markers end up in the artifacts' testout.log); the reservation hold
 runs INSIDE the pipeline (the reserve-system test sleeps the reserved
-time before the tmt summary). When the failure reproduces, `--reserve` holds the machine
-for `analyze` (ssh with the key from the plan); otherwise the request is
-cancelled. `stop` kills the loop over ssh so the machine stays reserved,
-or cancels the request during provisioning.
+time before the tmt summary). The machine stays reserved on BOTH
+verdicts -- after a reproduction `analyze` investigates the live failure
+state, after a "not reproduced" it is a clean machine to poke around on;
+it self-releases when the reservation expires and `release` frees it
+early. Only error paths cancel the request. `stop` kills the loop over
+ssh so the machine stays reserved, or cancels the request during
+provisioning.
 
 
 ## Models (EnMaaS)

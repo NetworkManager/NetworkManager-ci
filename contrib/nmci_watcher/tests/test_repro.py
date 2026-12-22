@@ -436,7 +436,7 @@ def test_repro_test_reproduced(tmp_path, monkeypatch):
     assert reserved["request_id"] == UUID
 
 
-def test_repro_test_not_reproduced_cancels(tmp_path, monkeypatch):
+def test_repro_test_not_reproduced_keeps_the_machine(tmp_path, monkeypatch):
     ft = FakeTime(
         initial=PROVISIONING_LOG,
         chunks=[
@@ -445,16 +445,22 @@ def test_repro_test_not_reproduced_cancels(tmp_path, monkeypatch):
         ],
     )
     cancelled = _flow_patches(monkeypatch, ft)
+    messages = []
     result = repro.repro_test(
-        "ipv6_x", _args(tmp_path), progress=None, stop=lambda: False
+        "ipv6_x", _args(tmp_path), progress=messages.append, stop=lambda: False
     )
     assert result["reproduced"] is False
     assert result["attempts"] == 10
-    # not a reproduction -> the machine is released
-    assert cancelled == [UUID]
+    # a machine where the test would not reproduce is exactly where one
+    # wants to poke around - it stays reserved (and self-releases when
+    # the reservation expires), not cancelled
+    assert cancelled == []
+    assert any("stays reserved" in m for m in messages)
     import state
 
-    assert state.State(str(tmp_path / "state.json")).get_reserved("ipv6_x") is None
+    reserved = state.State(str(tmp_path / "state.json")).get_reserved("ipv6_x")
+    assert reserved["host"] == "10.30.85.62"
+    assert reserved["reproduced"] is False
 
 
 def test_repro_test_sanity_failed_cancels(tmp_path, monkeypatch):
