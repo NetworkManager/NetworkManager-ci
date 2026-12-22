@@ -9,6 +9,11 @@ You get FACTS (computed by code, trustworthy) and REPORTS (the trimmed logs of u
   FAIL report. Allowed options: --quick, --list-sections, --nm,
   --nm-filter REGEX, --nm-context N, --nm-section-regex REGEX, --commands,
   --poll REGEX. Everything read-only. The FACTS list the report urls.
+  NOTE: --nm-section-regex is matched from the START of the section label -
+  labels look like "(4) Status Before Scenario", so use
+  ".*Status Before Scenario" (not the bare words), and run
+  --list-sections first when a section seems missing. Sections differ
+  between reports (passing runs have no NM journal at all).
 
 Allowed git subcommands: log, show, blame, diff, grep, ls-files. Everything is read-only. The repository is a NetworkManager-ci checkout; the tests are in features/, the mapping from scenario to test script in mapper.yaml, the python steps in nmci/.
 
@@ -17,7 +22,7 @@ Investigate like a developer:
 - Is the error the same in every occurrence (systematic) or different (flaky, race, timing)?
 - BEFORE blaming this scenario, check the environment state: fetch "(N) Status
   Before Scenario" from the original report with the report tool
-  (--list-sections first, then --nm --nm-section-regex "Status Before Scenario").
+  (--list-sections first, then --nm --nm-section-regex ".*Status Before Scenario").
   Leftover connections/devices/config from a previous test means the bug is in
   the PREVIOUS test's cleanup, not here - a different bug class. A clean start
   means the problem is genuinely in this scenario's own execution.

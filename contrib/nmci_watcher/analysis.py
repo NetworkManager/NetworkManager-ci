@@ -506,15 +506,17 @@ def agent_loop(
                 )
                 shown = str(tool)
             if progress:
+                # keep the thread lean: the call itself plus a hint of
+                # the output; the model sees the whole output and quotes
+                # what matters in its answer
                 out_lines = output.splitlines()
-                snippet = "\n".join(out_lines[:8])[:700]
-                more = len(out_lines) - 8
-                progress(
-                    round_no + 1,
-                    f":mag: `{shown}`\n```{snippet}"
-                    + (f"\n… {more} more lines" if more > 0 else "")
-                    + "```",
-                )
+                if len(out_lines) <= 2:
+                    snippet = "\n".join(out_lines)[:300]
+                    tail = ""
+                else:
+                    snippet = out_lines[0][:250]
+                    tail = f"\n… ({len(out_lines)} lines, the model reads them all)"
+                progress(round_no + 1, f":mag: `{shown}`\n```{snippet}" + tail)
             messages.append(
                 {
                     "role": "user",
