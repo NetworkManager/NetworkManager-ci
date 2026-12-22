@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
+import sys
 from typing import List, Optional
 
 import report_fetch
@@ -160,7 +162,12 @@ def gather_evidence(test: str, args) -> dict:
                     "traceback": excerpt.traceback_tail[:1500],
                     "commands": excerpt.commands[:1500],
                     "journal": excerpt.journal[:2000],
+                    "url": url,
                 }
+        if failing:
+            entry["other_failures"] = sorted(
+                t for t in failing[0].failures if t != test
+            )[:20]
         evidence["occurrences"].append(entry)
     if not evidence["occurrences"]:
         raise AnalysisError(f"test {test} was not found failing in any cache")
@@ -191,6 +198,15 @@ def initial_facts(evidence: dict, repo: str) -> List[str]:
             lines.append("  - the error text DIFFERS between the occurrences")
         elif errors:
             lines.append("  - the error text is the same in every occurrence")
+        urls = [r["url"] for r in occ["reports"].values() if r.get("url")]
+        if urls:
+            lines.append("  - FAIL report urls (fetch with the report tool):")
+            lines += ["    " + u for u in urls]
+        if occ.get("other_failures"):
+            lines.append(
+                "  - OTHER tests failing in the newest failing build: "
+                + ", ".join(occ["other_failures"])
+            )
         versions = sorted(
             {r["nm_version"] for r in occ["reports"].values() if r["nm_version"]}
         )
@@ -247,6 +263,57 @@ def compact_messages(messages: List[dict]) -> List[dict]:
                 "content": content[:400] + "\n(older tool output truncated)",
             }
     return out
+
+
+# the nmci-testing skill from nmt-agentic-sdlc: battle-tested FAIL report
+# parser (section listing/extraction, NM journal filtering, race detection
+# via poll comparison). The analysis agent calls it through the "report"
+# tool - read-only flags only, URLs limited to the CI hosts.
+SKILL_SCRIPT = os.path.expanduser(
+    "~/Workspace/gits/nmt-agentic-sdlc/.claude/skills/nmci-testing/"
+    "scripts/analyze_fail_report.py"
+)
+REPORT_TOOL_FLAGS = {"--quick", "--list-sections", "--nm", "--commands"}
+REPORT_TOOL_VALUE_FLAGS = (
+    "--nm-filter",
+    "--nm-context",
+    "--nm-section-regex",
+    "--poll",
+)
+REPORT_URL_RE = re.compile(r"^https?://[\w.-]*\.(redhat\.com|testing\.farm)(:\d+)?/")
+
+
+def report_tool_run(url: str, options) -> str:
+    if not isinstance(url, str) or not REPORT_URL_RE.match(url):
+        return "ERROR: the report tool needs a FAIL report url on a CI host"
+    if not os.path.exists(SKILL_SCRIPT):
+        return (
+            "ERROR: the nmci-testing skill scripts are not installed "
+            f"(expected at {SKILL_SCRIPT})"
+        )
+    argv = [sys.executable, SKILL_SCRIPT, url]
+    opts = [str(o) for o in options] if isinstance(options, list) else []
+    i = 0
+    while i < len(opts):
+        opt = opts[i]
+        if opt in REPORT_TOOL_FLAGS:
+            argv.append(opt)
+            i += 1
+        elif opt in REPORT_TOOL_VALUE_FLAGS:
+            if i + 1 >= len(opts):
+                return f"ERROR: {opt} needs a value"
+            argv += [opt, opts[i + 1]]
+            i += 2
+        else:
+            return f"ERROR: report tool option {opt!r} is not allowed"
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        return "ERROR: the report tool timed out after 300s"
+    out = (proc.stdout or "") + (proc.stderr or "")
+    if len(out) > 30000:
+        out = out[:30000] + f"\n... (cut, {len(out)} chars total)"
+    return out.strip() or f"(no output, exit code {proc.returncode})"
 
 
 def ssh_tool_run(host: str, command: str, timeout: int = 180) -> str:
@@ -368,8 +435,15 @@ def agent_loop(
             elif tool == "ssh":
                 output = "ERROR: no ssh machine is available in this analysis"
                 shown = str(tool)
+            elif tool == "report":
+                url = answer.get("url")
+                options = answer.get("options", [])
+                output = report_tool_run(url, options)
+                shown = f"report: {url} {' '.join(str(o) for o in options or [])}"
             else:
-                output = f"ERROR: unknown tool {tool!r}, use git, read or ssh"
+                output = (
+                    f"ERROR: unknown tool {tool!r}, use git, read, report " "or ssh"
+                )
                 shown = str(tool)
             if progress:
                 out_lines = output.splitlines()

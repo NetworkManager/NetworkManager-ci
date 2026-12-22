@@ -460,3 +460,61 @@ def test_findings_summary_for_router(tmp_path, monkeypatch):
         lambda statuses, seen, suppressed: Detection([], []),
     )
     assert "nothing failing" in bot.findings_summary_for_router(args)
+
+
+def test_report_tool_validates_url_and_options(tmp_path, monkeypatch):
+    """The report tool runs the nmci-testing skill's parser on CI report
+    urls only, with a read-only flag whitelist."""
+    # not a CI url -> refused without even touching the script
+    out = analysis.report_tool_run("http://example.com/evil.html", [])
+    assert "ERROR" in out
+    out = analysis.report_tool_run("not-a-url", ["--quick"])
+    assert "ERROR" in out
+    # write-capable / unknown flags are not whitelisted
+    out = analysis.report_tool_run(
+        "https://desktop-ci.spice.lab.eng.brq2.redhat.com/job/x/artifact/y.html",
+        ["--save-nm", "/tmp/evil"],
+    )
+    assert "not allowed" in out
+    out = analysis.report_tool_run(
+        "https://desktop-ci.spice.lab.eng.brq2.redhat.com/job/x/artifact/y.html",
+        ["--nonsense"],
+    )
+    assert "not allowed" in out
+    # missing script -> clear error, not a crash
+    monkeypatch.setattr(analysis, "SKILL_SCRIPT", str(tmp_path / "missing.py"))
+    out = analysis.report_tool_run(
+        "https://desktop-ci.spice.lab.eng.brq2.redhat.com/job/x/artifact/y.html",
+        ["--quick"],
+    )
+    assert "not installed" in out
+
+
+def test_report_tool_runs_the_skill_script(tmp_path, monkeypatch):
+    script = tmp_path / "analyze_fail_report.py"
+    script.write_text("#!/usr/bin/env python3\nprint('sections ok')\n")
+    monkeypatch.setattr(analysis, "SKILL_SCRIPT", str(script))
+    calls = []
+
+    def fake_run(argv, capture_output=True, text=True, timeout=None):
+        calls.append(argv)
+        import types
+
+        return types.SimpleNamespace(stdout="sections ok", stderr="", returncode=0)
+
+    monkeypatch.setattr(analysis.subprocess, "run", fake_run)
+    out = analysis.report_tool_run(
+        "https://desktop-ci.spice.lab.eng.brq2.redhat.com/job/x/artifact/y.html",
+        ["--list-sections", "--nm-section-regex", "Status Before Scenario"],
+    )
+    assert out == "sections ok"
+    assert calls == [
+        [
+            analysis.sys.executable,
+            str(script),
+            "https://desktop-ci.spice.lab.eng.brq2.redhat.com/job/x/artifact/y.html",
+            "--list-sections",
+            "--nm-section-regex",
+            "Status Before Scenario",
+        ]
+    ]
