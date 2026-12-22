@@ -22,6 +22,7 @@ class State:
         self.reserved: Dict[str, dict] = {}
         self.analyses: Dict[str, dict] = {}
         self.repros: Dict[str, dict] = {}
+        self.offers: Dict[str, dict] = {}
         if os.path.exists(path):
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
@@ -33,6 +34,7 @@ class State:
             self.reserved = data.get("reserved", {})
             self.analyses = data.get("analyses", {})
             self.repros = data.get("repros", {})
+            self.offers = data.get("offers", {})
 
     def mark_seen(self, keys: Iterable[str], now: Optional[float] = None) -> None:
         now = time.time() if now is None else now
@@ -74,6 +76,27 @@ class State:
 
     def unsuppress(self, test: str) -> None:
         self.suppressed.pop(test, None)
+
+    def keep_offer(self, test: str, kind: str, now: Optional[float] = None) -> None:
+        """A pending yes/no offer in a test's thread (e.g. 'reproduce it?')."""
+        if not hasattr(self, "offers"):
+            self.offers = {}
+        self.offers[test] = {"kind": kind, "ts": time.time() if now is None else now}
+
+    def get_offer(self, test: str, max_age_hours: float = 24.0) -> Optional[dict]:
+        if not hasattr(self, "offers"):
+            self.offers = {}
+        offer = self.offers.get(test)
+        if not offer:
+            return None
+        if time.time() - offer.get("ts", 0) > max_age_hours * 3600:
+            return None
+        return offer
+
+    def clear_offer(self, test: str) -> None:
+        if not hasattr(self, "offers"):
+            self.offers = {}
+        self.offers.pop(test, None)
 
     def keep_reserved(self, test: str, info: dict, now: Optional[float] = None) -> None:
         """Remember a Testing Farm machine reserved for a test."""
@@ -138,6 +161,7 @@ class State:
                     "reserved": self.reserved,
                     "analyses": self.analyses,
                     "repros": self.repros,
+                    "offers": self.offers,
                 },
                 f,
                 indent=1,

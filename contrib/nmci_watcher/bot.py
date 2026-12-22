@@ -487,6 +487,10 @@ def _repro_summary(result: dict) -> str:
 def action_to_command(action: dict) -> Optional[dict]:
     """Translate the router action into the same shape parse_command returns."""
     kind = action.get("action")
+    # the router sometimes echoes the pronoun - normalize to None so the
+    # thread context resolves it (a live 'reproduce it' became test="it")
+    if action.get("test") in ("it", "this"):
+        action = dict(action, test="")
     if kind == "stop":
         return {"cmd": "stop"}
     if kind in ("progress", "list"):
@@ -618,6 +622,7 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
             else:
                 reply(analysis.format_result(result))
                 analysis.save_notes(cmd["test"], result, args.state_dir)
+                _offer_repro_after_analysis(cmd["test"], args, reply)
                 _offer_mr(cmd["test"], result, args, reply)
                 return
         st = _st(args)
@@ -657,6 +662,7 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
             return
         reply(analysis.format_result(result))
         analysis.save_notes(cmd["test"], result, args.state_dir)
+        _offer_repro_after_analysis(cmd["test"], args, reply)
         if result.get("mr_url"):
             reply(f"Draft merge request: {result['mr_url']}")
         else:
@@ -1136,11 +1142,31 @@ def _stop_everything(args, reply) -> None:
     reply("Nothing is running right now.")
 
 
+def _offer_repro_after_analysis(test: str, args, reply) -> None:
+    """After an analysis: ask whether to reproduce it on a machine.
+
+    yes (in the thread) starts the repro instantly, no dismisses the
+    offer - the test stays in the findings, an explicit `repro <test>`
+    works anytime.
+    """
+    st = _st(args)
+    if st.get_reserved(test):
+        # a machine already exists - the standard analyze/release offer
+        return
+    st.keep_offer(test, "repro")
+    st.save()
+    reply(
+        f"Want to see it live? Say `yes` and I will reproduce "
+        f"`{test}` on a disposable Testing Farm machine (30-90 min), "
+        "`no` to dismiss."
+    )
+
+
 def thread_decision(text: str, test: Optional[str], args) -> Optional[dict]:
     """Short yes/no answers in a thread with a pending offer."""
     if not test:
         return None
-    st = state_mod.State(os.path.join(args.state_dir, "state.json"))
+    st = _st(args)
     analysis = st.get_analysis(test)
     if analysis and analysis.get("proposed_fix"):
         if RE_YES.match(text.strip()):
@@ -1152,6 +1178,19 @@ def thread_decision(text: str, test: Optional[str], args) -> Optional[dict]:
             return {"cmd": "analyze", "test": test, "mr": False, "instruction": None}
         if RE_NO.match(text.strip()):
             return {"cmd": "release", "test": test}
+    # a pending 'reproduce it?' offer after an analysis: yes starts the
+    # repro instantly, no dismisses it (the test stays in the findings,
+    # re-offer or explicit `repro <test>` anytime)
+    if st.get_offer(test):
+        if RE_YES.match(text.strip()):
+            return {"cmd": "repro", "test": test, "mr": False, "again": False}
+        if RE_NO.match(text.strip()):
+            st.clear_offer(test)
+            st.save()
+            return {
+                "cmd": "answer",
+                "reply": "Offer dismissed - say `repro " + test + "` anytime.",
+            }
     return None
 
 
@@ -1198,9 +1237,7 @@ def poll_threads(slack, threads, bot_id, args, webhook) -> None:
                     action = route_message(
                         f"{context}The developer writes: {text}", args
                     )
-                    log.info(
-                        "router action in %s: %s", parent_ts, action
-                    )
+                    log.info("router action in %s: %s", parent_ts, action)
                     cmd = action_to_command(action) if action else None
                     if cmd is None:
                         log.info("no action for thread reply: %s", text)
@@ -1209,8 +1246,8 @@ def poll_threads(slack, threads, bot_id, args, webhook) -> None:
                         # a free-form thread reply routed to analyze IS the
                         # developer's focus - always pass it to the agent
                         cmd["instruction"] = text
-            if not cmd.get("test") and test:
-                # "this" = the test of the thread
+            if (not cmd.get("test") or cmd.get("test") in ("it", "this")) and test:
+                # "this"/"it" = the test of the thread
                 cmd["test"] = test
             log.info("thread command in %s: %s", parent_ts, text)
 

@@ -1069,3 +1069,59 @@ def test_agent_loop_notes_reported_to_progress(tmp_path):
     )
     notes = [p for p in progress if p.startswith("_note: ")]
     assert notes == ["_note: kontroluju historii bond.feature_"]
+
+
+def test_repro_offer_after_analysis(tmp_path, monkeypatch):
+    """After an analysis the bot asks 'reproduce it?' - yes starts the
+    repro instantly, no dismisses the offer."""
+    import state as state_mod
+
+    st = state_mod.State(str(tmp_path / "state.json"))
+    args = type("Args", (), {"state_dir": str(tmp_path)})()
+
+    monkeypatch.setattr(bot, "_st", lambda a: st)
+    replies = []
+    bot._offer_repro_after_analysis("simwifi_x", args, replies.append)
+    assert any("reproduce" in r.lower() for r in replies)
+    assert st.get_offer("simwifi_x")["kind"] == "repro"
+
+    # yes in the thread -> repro command
+    monkeypatch.setattr(bot.thread_decision, "__defaults__", ())
+    decision = bot.thread_decision("yes", "simwifi_x", args)
+    assert decision == {
+        "cmd": "repro",
+        "test": "simwifi_x",
+        "mr": False,
+        "again": False,
+    }
+
+    # no -> dismissed, quiet reply
+    st.keep_offer("simwifi_x", "repro")
+    decision = bot.thread_decision("no", "simwifi_x", args)
+    assert decision["cmd"] == "answer"
+    assert st.get_offer("simwifi_x") is None
+
+    # an expired offer (older than 24h) does not trigger anything
+    st.keep_offer("simwifi_x", "repro", now=1.0)
+    assert bot.thread_decision("yes", "simwifi_x", args) is None
+
+
+def test_action_to_command_normalizes_it(tmp_path):
+    """The router echoing 'it' as the test name must normalize to '' so
+    the thread context fills the real test (a live 'reproduce it'
+    became test='it' and failed with 'test it was not found')."""
+    assert bot.action_to_command({"action": "repro", "test": "it"}) == {
+        "cmd": "repro",
+        "test": "",
+        "mr": False,
+    }
+    assert bot.action_to_command({"action": "analyze", "test": "this"}) == {
+        "cmd": "analyze",
+        "test": "",
+        "mr": False,
+        "instruction": None,
+    }
+    # real test names pass through untouched
+    assert (
+        bot.action_to_command({"action": "repro", "test": "bond_x"})["test"] == "bond_x"
+    )
