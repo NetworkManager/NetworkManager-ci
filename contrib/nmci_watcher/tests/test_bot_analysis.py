@@ -189,6 +189,7 @@ class FakeChat:
         self.answers = list(answers)
         self.repo = repo
         self.received = []
+        self.last_prompt_tokens = 45213
 
     def chat(self, model, system, user):
         self.received.append(user)
@@ -220,8 +221,11 @@ def test_agent_loop_uses_tools_and_finishes(tmp_path):
     assert "TOOL OUTPUT:" in client.received[1]
     assert len(client.received) == 3
     # both tool calls were reported with their command and output
-    assert progress_log[0][0] == 1 and "git log --oneline" in progress_log[0][1]
-    assert progress_log[1][0] == 2 and "read mapper.yaml" in progress_log[1][1]
+    # the interleaved _context_ size reports do not disturb the step log
+    steps = [(n, x) for n, x in progress_log if not x.startswith("_context")]
+    assert steps[0][0] == 1 and "git log --oneline" in steps[0][1]
+    assert steps[1][0] == 2 and "read mapper.yaml" in steps[1][1]
+    assert any(x.startswith("_context: ") for _, x in progress_log)
 
 
 def test_agent_loop_rejects_unknown_tool(tmp_path):
@@ -895,3 +899,23 @@ def test_make_ask_fn_timeout(monkeypatch):
     assert "no reply" in out and "YES" in out
     assert replies == [":thinking_face: question?"]
     assert bot.CURRENT["ask"] is None
+
+
+def test_context_size_reported_to_progress(tmp_path):
+    """The conversation size is visible: agent_loop reports it after
+    every model call so `status` can show ~45k tokens."""
+    steps = []
+    answers = [
+        '{"root_cause": "ok", "category": "unknown", "confidence": "low", '
+        '"summary": "x", "evidence": [], "proposed_fix": null, "next_step": "x"}',
+    ]
+    client = FakeChat(answers, str(tmp_path))
+    analysis.agent_loop(
+        client,
+        "sys",
+        "facts",
+        "m",
+        progress=lambda n, text: steps.append(text),
+    )
+    ctx = [s for s in steps if s.startswith("_context: ")]
+    assert ctx == ["_context: 45213_"]

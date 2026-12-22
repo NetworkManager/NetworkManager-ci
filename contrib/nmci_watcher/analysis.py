@@ -475,6 +475,9 @@ def agent_loop(
             system="",
             user=prefix + "\n\n".join(m["content"] for m in compact_messages(messages)),
         )
+        if progress and getattr(client, "last_prompt_tokens", None):
+            # the conversation size, for `status` and the log
+            progress(round_no + 1, f"_context: {client.last_prompt_tokens}_")
         answer = parse_json_block(text)
         if answer is None:
             messages.append(

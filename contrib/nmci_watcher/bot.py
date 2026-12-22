@@ -559,6 +559,11 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
             # the model's investigation steps land in the log and in
             # `status` (the last step), not in the thread - the thread
             # gets the final answer only
+            if text.startswith("_context: "):
+                tokens = text[len("_context: ") :].rstrip("_")
+                CURRENT["last_context"] = int(tokens)
+                log.info("analyze: context %s tokens", tokens)
+                return
             CURRENT["last_progress"] = {"text": text, "ts": time.time()}
             log.info("analyze: %s", text)
 
@@ -1023,6 +1028,9 @@ def _busy_line() -> str:
         step = _humanize_step(last["text"])
         if step:
             line += f"\nLast step ({age_l} min ago): {step}"
+    ctx = CURRENT.get("last_context")
+    if ctx:
+        line += f"\nModel context: ~{ctx // 1000}k tokens"
     return line
 
 

@@ -66,6 +66,7 @@ class Client:
         self.calls = 0
         self.last_finish = None
         self.last_tokens = None
+        self.last_prompt_tokens = None
 
     def chat(self, model: str, system: str, user: str) -> str:
         # no max_tokens limit: GLM 5.3 spends a lot of tokens on reasoning
@@ -107,6 +108,7 @@ class Client:
                 choice = body["choices"][0]
                 self.last_finish = choice.get("finish_reason")
                 self.last_tokens = (body.get("usage") or {}).get("completion_tokens")
+                self.last_prompt_tokens = (body.get("usage") or {}).get("prompt_tokens")
                 return choice["message"].get("content") or ""
             except (ValueError, KeyError, IndexError) as exc:
                 raise ModelError("unexpected response format") from exc
