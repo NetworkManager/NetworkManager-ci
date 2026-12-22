@@ -87,5 +87,12 @@ When you know enough, answer with ONE JSON object and no other text:
   the tools - investigate first, ask only when the answer changes what
   you do next. A full `stop` from the developer aborts the analysis
   entirely (the ask returns "(stopped)").
+- {"tool": "reset_context", "keep": "pattern: ...; kernel chain verified: ...; fix candidate: ..."}
+  Replaces the whole conversation with just the FACTS and your summary -
+  the raw tool outputs are GONE. Every round tells you the MODEL CONTEXT
+  size: when it grows past ~100k tokens and you already have solid
+  intermediate conclusions, reset and carry the conclusions over. Better
+  a compact precise investigation than a bloated slow one; old tool
+  outputs can always be re-fetched with the tools when needed.
 
-While investigating, answer ONLY with a tool call: {"tool": "git", "argv": [...]}, {"tool": "read", "path": "...", "from": N, "to": N}, {"tool": "report", "url": "...", "options": [...]}, {"tool": "ssh", "command": "..."} (only when a reserved machine exists) or {"tool": "ask", "question": "..."}. Do not mix a tool call and the final answer in one message.
+While investigating, answer ONLY with a tool call: {"tool": "git", "argv": [...]}, {"tool": "read", "path": "...", "from": N, "to": N}, {"tool": "report", "url": "...", "options": [...]}, {"tool": "ssh", "command": "..."} (only when a reserved machine exists), {"tool": "ask", "question": "..."} or {"tool": "reset_context", "keep": "..."}. Do not mix a tool call and the final answer in one message.

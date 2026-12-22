@@ -465,8 +465,10 @@ def agent_loop(
             raise Stopped(f"stopped after {rounds_done} investigation round(s)")
         rounds_done = round_no + 1
         prefix = ""
+        if client.last_prompt_tokens:
+            prefix += f"MODEL CONTEXT: {client.last_prompt_tokens} tokens.\n"
         if round_no >= WRAP_UP_FROM:
-            prefix = (
+            prefix += (
                 f"INVESTIGATION BUDGET: {MAX_ROUNDS - round_no} rounds left. "
                 "Wrap up and give the final JSON answer now.\n\n"
             )
@@ -538,6 +540,26 @@ def agent_loop(
                 options = answer.get("options", [])
                 output = report_tool_run(url, options)
                 shown = f"report: {url} {' '.join(str(o) for o in options or [])}"
+            elif tool == "reset_context":
+                keep = answer.get("keep")
+                if not isinstance(keep, str) or not keep.strip():
+                    output = (
+                        'ERROR: the reset_context tool needs "keep": a '
+                        "summary of the findings so far (you lose every "
+                        "raw tool output, so keep what matters)"
+                    )
+                else:
+                    messages[:] = [
+                        {
+                            "role": "user",
+                            "content": facts_text
+                            + "\n\nPREVIOUS INVESTIGATION (the context was"
+                            " reset - this summary is all that remains of "
+                            "it):\n" + keep,
+                        }
+                    ]
+                    output = None  # nothing to append: the messages were replaced
+                shown = "reset_context"
             elif tool == "ask":
                 question = answer.get("question")
                 if not ask_fn:
@@ -555,6 +577,15 @@ def agent_loop(
                     f"ERROR: unknown tool {tool!r}, use git, read, report " "or ssh"
                 )
                 shown = str(tool)
+            if output is None:
+                # reset_context: the conversation was replaced, nothing
+                # to append - go straight to the next round
+                if progress:
+                    progress(
+                        round_no + 1,
+                        ":recycle: context reset - continuing with the " "summary",
+                    )
+                continue
             if progress:
                 # keep the thread lean: the call itself plus a hint of
                 # the output; the model sees the whole output and quotes

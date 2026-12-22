@@ -919,3 +919,38 @@ def test_context_size_reported_to_progress(tmp_path):
     )
     ctx = [s for s in steps if s.startswith("_context: ")]
     assert ctx == ["_context: 45213_"]
+
+
+def test_reset_context_tool(tmp_path):
+    """When the conversation grows bloated, the model can reset it and
+    carry only a summary - the old tool outputs are dropped, the
+    investigation continues from the FACTS + summary."""
+    answers = [
+        '{"tool": "git", "argv": ["git", "log", "--oneline"]}',
+        '{"tool": "reset_context", "keep": "kernel chain verified: bond_enslave adopts the first port MAC; fix candidate in detach_port()"}',
+        '{"root_cause": "ok", "category": "unknown", "confidence": "low", '
+        '"summary": "x", "evidence": [], "proposed_fix": null, "next_step": "x"}',
+    ]
+    client = FakeChat(answers, str(tmp_path))
+    steps = []
+    analysis.agent_loop(
+        client,
+        "sys",
+        "FACTS: the original facts",
+        "m",
+        progress=lambda n, text: steps.append(text),
+    )
+    # the round after the reset carries the summary, not the old outputs
+    assert "PREVIOUS INVESTIGATION" in client.received[2]
+    assert "bond_enslave adopts the first port MAC" in client.received[2]
+    assert "FACTS: the original facts" in client.received[2]
+    # the raw git output from round 1 did not survive the reset
+    assert "TOOL OUTPUT" not in client.received[2]
+    assert any("context reset" in s for s in steps)
+
+    # reset without a summary is refused, nothing is lost
+    answers[1] = '{"tool": "reset_context"}'
+    client2 = FakeChat(list(answers), str(tmp_path))
+    analysis.agent_loop(client2, "sys", "FACTS: the original facts", "m")
+    assert "needs" in client2.received[2]  # the error, not a reset
+    assert "TOOL OUTPUT" in client2.received[2]  # conversation intact
