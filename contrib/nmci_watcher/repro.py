@@ -818,7 +818,7 @@ def _keep_machine(args, result: dict) -> None:
 
 
 def analyze_on_reserved(
-    test: str, args, want_mr: bool = False, progress=None, stop=None
+    test: str, args, want_mr: bool = False, progress=None, stop=None, ask_fn=None
 ) -> dict:
     """Agent analysis on the machine a previous repro left reserved."""
     st = _state(args)
@@ -859,6 +859,7 @@ def analyze_on_reserved(
         progress=progress,
         want_mr=want_mr,
         stop=stop,
+        ask_fn=ask_fn,
     )
     if progress:
         progress(
@@ -897,6 +898,7 @@ def investigate_on_machine(
     progress=None,
     want_mr: bool = False,
     stop=None,
+    ask_fn=None,
 ) -> dict:
     """Agent loop on the live machine after the failure was reproduced."""
     import analysis
@@ -951,6 +953,7 @@ def investigate_on_machine(
         progress=lambda n, text: progress(text) if progress else None,
         ssh_host=host,
         stop=stop,
+        ask_fn=ask_fn,
     )
     answer["test"] = test
     if want_mr and answer.get("proposed_fix"):

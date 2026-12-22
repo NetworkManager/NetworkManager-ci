@@ -562,6 +562,8 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
             CURRENT["last_progress"] = {"text": text, "ts": time.time()}
             log.info("analyze: %s", text)
 
+        _ask_fn = make_ask_fn(reply, _stop_flag())
+
         reserved = None
         if cmd["test"]:
             import state as state_mod
@@ -581,6 +583,7 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
                     want_mr=cmd["mr"],
                     progress=_silent_progress,
                     stop=_stop_flag(),
+                    ask_fn=_ask_fn,
                 )
             except analysis.Stopped as exc:
                 reply(f":octagonal_sign: Analysis on the machine {exc}.")
@@ -621,6 +624,7 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
                 instruction=cmd.get("instruction"),
                 progress=_silent_progress,
                 stop=_stop_flag(),
+                ask_fn=_ask_fn,
             )
         except analysis.Stopped as exc:
             reply(f":octagonal_sign: Analysis of `{cmd['test']}` {exc}.")
@@ -819,6 +823,9 @@ def run_bot(args) -> None:
                 state["last_ts"] = msg["ts"]
                 if msg.get("user") == bot_id or msg.get("bot_id"):
                     continue
+                if consume_ask_reply(msg):
+                    log.info("ask reply: %s", msg.get("text", "")[:120])
+                    continue
                 cmd = parse_command(msg.get("text", ""))
                 if not cmd:
                     # not a known command: let the model route the free-form message
@@ -870,6 +877,52 @@ CURRENT = {
     "last_progress": None,
 }
 LONG_COMMANDS = {"analyze", "repro", "mr", "verify"}
+# how long the analysis waits for the developer's answer to an "ask"
+ASK_TIMEOUT = 20 * 60
+
+
+def make_ask_fn(reply, stop=None) -> callable:
+    """Give the analysis agent a way to ask the developer mid-run.
+
+    The question is posted into the Slack thread; the developer's next
+    thread reply is consumed as the answer (run_bot calls
+    consume_ask_reply). No answer within ASK_TIMEOUT - the analysis
+    continues autonomously, a stop unblocks the wait immediately.
+    """
+
+    def ask(question: str) -> str:
+        CURRENT["ask"] = {"event": threading.Event(), "answer": None}
+        try:
+            reply(f":thinking_face: {question}")
+            pending = CURRENT["ask"]
+            deadline = time.time() + ASK_TIMEOUT
+            while not pending["event"].wait(10):
+                if stop and stop():
+                    return "(stopped)"
+                if time.time() >= deadline:
+                    return (
+                        f"(no reply within {ASK_TIMEOUT // 60} min - "
+                        "the default is YES, continuing)"
+                    )
+            return pending["answer"] or "(empty reply)"
+        finally:
+            CURRENT["ask"] = None
+
+    return ask
+
+
+def consume_ask_reply(msg: dict) -> bool:
+    """A thread reply while an ask is pending answers it.
+
+    Returns True when the message was consumed as the answer - it must
+    not then be parsed as a command or routed to the model.
+    """
+    pending = CURRENT.get("ask")
+    if not pending or not msg.get("thread_ts") or pending["event"].is_set():
+        return False
+    pending["answer"] = (msg.get("text") or "").strip()[:2000]
+    pending["event"].set()
+    return True
 
 
 def _busy() -> bool:
@@ -906,6 +959,7 @@ def dispatch(cmd, args, webhook, reply) -> None:
                 reply(":boom: the job failed, see the bot journal")
             finally:
                 CURRENT["desc"] = ""
+                CURRENT["ask"] = None
 
         CURRENT["thread"] = threading.Thread(target=run, daemon=True)
         CURRENT["thread"].start()

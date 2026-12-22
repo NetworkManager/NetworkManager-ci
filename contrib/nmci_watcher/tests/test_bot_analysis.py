@@ -822,3 +822,70 @@ def test_agent_loop_reads_component_sources(tmp_path, monkeypatch):
     assert "not available" in client.received[2]
     # git ran in the nm repo (its own history, not the nmci checkout)
     assert "x" in client.received[3]
+
+
+def test_agent_loop_ask_tool(tmp_path):
+    """The analysis can pause and ask the developer - the reply lands in
+    the conversation and the loop continues with it."""
+    answers = [
+        '{"tool": "ask", "question": "Dig into kernel sources? (~5 min)"}',
+        '{"root_cause": "ok", "category": "unknown", "confidence": "low", '
+        '"summary": "x", "evidence": [], "proposed_fix": null, "next_step": "x"}',
+    ]
+    client = FakeChat(answers, str(tmp_path))
+    asked = []
+
+    def ask_fn(question):
+        asked.append(question)
+        return "jo klidne, koukni i na primary_reselect"
+
+    analysis.agent_loop(client, "sys", "facts", "m", ask_fn=ask_fn)
+    assert asked == ["Dig into kernel sources? (~5 min)"]
+    # the developer's reply was fed back into the conversation
+    assert "jo klidne" in client.received[1]
+
+    # without ask_fn the model is told to continue autonomously
+    client2 = FakeChat(list(answers), str(tmp_path))
+    analysis.agent_loop(client2, "sys", "facts", "m")
+    assert "not available" in client2.received[1]
+
+
+def test_ask_lifecycle_consume_and_timeout():
+    """The bot side: a thread reply answers a pending ask (and is NOT
+    parsed as a command), a non-thread message does not."""
+    import threading
+
+    bot.CURRENT["ask"] = {"event": threading.Event(), "answer": None}
+    try:
+        # a thread reply is consumed as the answer
+        consumed = bot.consume_ask_reply(
+            {"thread_ts": "1234.5", "ts": "1234.6", "text": " ano pokracuj"}
+        )
+        assert consumed is True
+        assert bot.CURRENT["ask"]["answer"] == "ano pokracuj"
+        assert bot.CURRENT["ask"]["event"].is_set()
+
+        bot.CURRENT["ask"] = {"event": threading.Event(), "answer": None}
+        # a top-level channel message must not answer the pending ask
+        consumed = bot.consume_ask_reply({"ts": "9999.9", "text": "unrelated"})
+        assert consumed is False
+        assert not bot.CURRENT["ask"]["event"].is_set()
+
+        # no pending ask -> not consumed
+        bot.CURRENT["ask"] = None
+        assert bot.consume_ask_reply({"thread_ts": "1", "text": "x"}) is False
+    finally:
+        bot.CURRENT["ask"] = None
+
+
+def test_make_ask_fn_timeout(monkeypatch):
+    """No developer answer within the timeout -> the default is YES and
+    the analysis continues autonomously."""
+    monkeypatch.setattr(bot.threading.Event, "wait", lambda self, t: False)
+    monkeypatch.setattr(bot, "ASK_TIMEOUT", 0)
+    replies = []
+    ask = bot.make_ask_fn(replies.append, stop=lambda: False)
+    out = ask("question?")
+    assert "no reply" in out and "YES" in out
+    assert replies == [":thinking_face: question?"]
+    assert bot.CURRENT["ask"] is None

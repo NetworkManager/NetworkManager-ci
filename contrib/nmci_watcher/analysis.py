@@ -441,13 +441,17 @@ def agent_loop(
     progress=None,
     ssh_host: str = None,
     stop=None,
+    ask_fn=None,
 ) -> dict:
     """Let the model investigate with read-only tools until it answers.
 
     progress(round_no, text) is called with every step the model takes.
     With ssh_host the model gets the ssh tool to run commands on the
     disposable repro machine. stop() returning True aborts between
-    rounds with the Stopped exception.
+    rounds with the Stopped exception. With ask_fn the model may ask
+    the developer a question mid-analysis: ask_fn(question) posts it
+    (e.g. to the Slack thread) and returns the developer's reply, or a
+    timeout notice - the analysis then continues autonomously.
     """
     messages = [
         {"role": "system", "content": system},
@@ -529,6 +533,18 @@ def agent_loop(
                 options = answer.get("options", [])
                 output = report_tool_run(url, options)
                 shown = f"report: {url} {' '.join(str(o) for o in options or [])}"
+            elif tool == "ask":
+                question = answer.get("question")
+                if not ask_fn:
+                    output = (
+                        "ERROR: the ask tool is not available in this "
+                        "analysis - continue autonomously"
+                    )
+                elif not isinstance(question, str) or not question.strip():
+                    output = 'ERROR: the ask tool needs "question"'
+                else:
+                    output = f"DEVELOPER'S REPLY: {ask_fn(question)}"
+                shown = f"ask: {str(question)[:120]}"
             else:
                 output = (
                     f"ERROR: unknown tool {tool!r}, use git, read, report " "or ssh"
@@ -588,6 +604,7 @@ def analyze_test(
     instruction: str = None,
     progress=None,
     stop=None,
+    ask_fn=None,
 ) -> dict:
     """Full pipeline: evidence -> agent loop -> optional merge request.
 
@@ -627,6 +644,7 @@ def analyze_test(
         model,
         progress=lambda n, text: progress(f"{text}") if progress else None,
         stop=stop,
+        ask_fn=ask_fn,
     )
     result["test"] = test
     result["mr_url"] = None

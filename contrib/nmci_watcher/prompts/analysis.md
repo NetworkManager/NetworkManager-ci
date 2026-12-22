@@ -69,4 +69,23 @@ When you know enough, answer with ONE JSON object and no other text:
  "proposed_fix": {"file": "path/in/repo", "old_text": "exact lines", "new_text": "replacement"} or null,
  "next_step": "what a human should do first"}
 
-While investigating, answer ONLY with a tool call: {"tool": "git", "argv": [...]}, {"tool": "read", "path": "...", "from": N, "to": N}, {"tool": "report", "url": "...", "options": [...]} or {"tool": "ssh", "command": "..."} (only when a reserved machine exists). Do not mix a tool call and the final answer in one message.
+- {"tool": "ask", "question": "The mechanism looks like a kernel race in bond_enslave MAC adoption. Verify it against the kernel source and draft an NM fix candidate? (~5 min)"}
+  Asks the DEVELOPER in the Slack thread and waits up to 20 min for their
+  reply. The reply is a DIRECTION, define what happens next from it:
+  - affirmative ("yes", "jo", "go ahead") -> proceed with the proposed step
+  - negative or a redirect ("no", "ne", "this is the wrong step", a
+    different request) -> do NOT do the proposed step; follow the
+    developer's direction instead - another angle, or conclude with what
+    you have if nothing useful remains
+  - NO REPLY (timeout) -> the default is YES: continue autonomously with
+    the proposed step
+  Use SPARINGLY - at most 1-2 per analysis, only at genuine decision
+  points: before a long/deep phase (kernel-source verification, an
+  involved fix draft), when you need information only a human has
+  (machine specifics, business context, priorities), or when two plausible
+  directions differ a lot in cost. NEVER ask what you can find out with
+  the tools - investigate first, ask only when the answer changes what
+  you do next. A full `stop` from the developer aborts the analysis
+  entirely (the ask returns "(stopped)").
+
+While investigating, answer ONLY with a tool call: {"tool": "git", "argv": [...]}, {"tool": "read", "path": "...", "from": N, "to": N}, {"tool": "report", "url": "...", "options": [...]}, {"tool": "ssh", "command": "..."} (only when a reserved machine exists) or {"tool": "ask", "question": "..."}. Do not mix a tool call and the final answer in one message.
