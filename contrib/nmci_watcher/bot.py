@@ -299,13 +299,20 @@ def test_status_text(
     analysis = st.get_analysis(test)
     if analysis:
         age = _age_hours(analysis.get("ts", 0))
-        fix = "a fix proposed" if analysis.get("proposed_fix") else "no fix proposed"
         mr = f", draft MR {analysis['mr_url']}" if analysis.get("mr_url") else ""
-        parts.append(
-            f"• analysis {age:.0f} h ago: {analysis.get('category', 'unknown')} "
-            f"({analysis.get('confidence')}), {fix}{mr} - say `verify {test}` to "
-            "run the loop with the fix"
-        )
+        if analysis.get("proposed_fix"):
+            parts.append(
+                f"• analysis {age:.0f} h ago: {analysis.get('category', 'unknown')} "
+                f"({analysis.get('confidence')}), a fix proposed{mr} - say "
+                f"`verify {test}` to run the loop with the fix"
+            )
+        else:
+            parts.append(
+                f"• analysis {age:.0f} h ago: {analysis.get('category', 'unknown')} "
+                f"({analysis.get('confidence')}), no fix proposed - the fix "
+                "does not belong in the test; see the analysis `notes "
+                f"{test}` for the upstream direction"
+            )
     return "\n".join(parts)
 
 

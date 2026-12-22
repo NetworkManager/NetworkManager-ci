@@ -680,6 +680,22 @@ def test_status_in_a_thread_reports_only_that_test(tmp_path, monkeypatch):
     assert "a fix proposed" in text
     assert "`verify bond_x`" in text
 
+    # without a fix the verify hint must NOT appear - there is nothing
+    # to verify and the notes carry the upstream direction instead
+    st.keep_analysis(
+        "bond_x",
+        {
+            "category": "flaky",
+            "confidence": "medium",
+            "proposed_fix": None,
+        },
+    )
+    st.save()
+    text = bot.test_status_text("bond_x", str(tmp_path), str(tmp_path))
+    assert "verify bond_x" not in text
+    assert "no fix proposed" in text
+    assert "upstream direction" in text
+
     # the request still runs = the machine is still held
     monkeypatch.setattr(repro, "read_token", lambda *a, **kw: "token")
     monkeypatch.setattr(
