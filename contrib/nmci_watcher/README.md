@@ -103,6 +103,13 @@ python3 -m venv ~/nmci-watch/venv
 # daily run / bot on the stats host
 systemctl --user start nmci-watcher.service
 
+# DEPLOYING CODE CHANGES: restart ONLY via the safe-restart script -
+# a bare restart kills a running job (repro/analyze/verify) silently
+bash systemd/bot-safe-restart.sh          # refuses while a job runs
+cat ~/nmci-watch/running.json             # what is running, one glance
+bash systemd/bot-safe-restart.sh --force  # restart anyway (job lost,
+                                          # the bot announces it in Slack)
+
 # weekly TF smoke test: provisions a REAL machine through the whole repro
 # chain (pass placeholder, 2 attempts) and reports to Slack - catches TF
 # API/plan/key drift before a real `repro` hits it
