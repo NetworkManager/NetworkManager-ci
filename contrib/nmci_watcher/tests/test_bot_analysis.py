@@ -657,6 +657,10 @@ def test_status_in_a_thread_reports_only_that_test(tmp_path, monkeypatch):
         },
     )
     st.save()
+    import repro
+
+    # no token / TF unreachable: the state-unknown wording, no API call
+    monkeypatch.setattr(repro, "read_token", lambda *a, **kw: None)
     text = bot.test_status_text("bond_x", str(tmp_path), str(tmp_path))
     assert "streak 2" in text
     assert "main-rhel10.x" in text
@@ -664,6 +668,25 @@ def test_status_in_a_thread_reports_only_that_test(tmp_path, monkeypatch):
     assert "REPRODUCED after 3" in text and "under load" in text
     assert "a fix proposed" in text
     assert "`verify bond_x`" in text
+
+    # the request still runs = the machine is still held
+    monkeypatch.setattr(repro, "read_token", lambda *a, **kw: "token")
+    monkeypatch.setattr(
+        repro, "tf_status", lambda token, request_id: {"state": "running"}
+    )
+    text = bot.test_status_text("bond_x", str(tmp_path), str(tmp_path))
+    assert "machine STILL reserved" in text
+    assert "release this" in text
+
+    # the request finished = the machine is gone; the stale entry
+    # self-heals so `analyze`/`release` don't trip on it
+    monkeypatch.setattr(
+        repro, "tf_status", lambda token, request_id: {"state": "complete"}
+    )
+    text = bot.test_status_text("bond_x", str(tmp_path), str(tmp_path))
+    assert "machine NO LONGER reserved" in text
+    st2 = state_mod.State(str(tmp_path / "state.json"))
+    assert st2.get_reserved("bond_x") is None
 
     # a test the bot knows nothing about: not a crash, a clear note
     text = bot.test_status_text("other_test", str(tmp_path), str(tmp_path))

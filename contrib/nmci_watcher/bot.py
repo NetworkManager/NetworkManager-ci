@@ -247,11 +247,39 @@ def test_status_text(
     if reserved:
         age = _age_hours(reserved.get("ts", 0))
         round_note = reserved.get("round") or "clean"
-        parts.append(
-            f"• machine reserved: `root@{reserved['host']}` "
-            f"({age:.0f} h ago, {round_note} round, request "
-            f"{reserved.get('request_id')})"
-        )
+        # is the machine STILL reserved? ask Testing Farm - the request
+        # stays "running" for as long as the reservation holds
+        still = None
+        import repro
+
+        token = repro.read_token()
+        if token and reserved.get("request_id"):
+            try:
+                still = repro.tf_status(token, reserved["request_id"])["state"]
+            except Exception:  # noqa: BLE001 - a status reply must not fail
+                still = None
+        if still == "running":
+            parts.append(
+                f"• machine STILL reserved: `root@{reserved['host']}` "
+                f"({round_note} round, request "
+                f"{reserved.get('request_id')}) - say `analyze this` or "
+                "`release this`"
+            )
+        elif still:
+            parts.append(
+                f"• machine NO LONGER reserved (request {still}, reserved "
+                f"{age:.0f} h ago) - say `repro {test} again` for a fresh one"
+            )
+            # self-heal the stale entry so `analyze`/`release` don't trip on it
+            st.clear_reserved(test)
+            st.save()
+        else:
+            parts.append(
+                f"• machine reserved {age:.0f} h ago: `root@{reserved['host']}` "
+                f"({round_note} round, request {reserved.get('request_id')}) - "
+                "reservation state unknown (no token or Testing Farm "
+                "unreachable)"
+            )
     previous = st.get_repro(test)
     if previous:
         age = _age_hours(previous.get("ts", 0))
