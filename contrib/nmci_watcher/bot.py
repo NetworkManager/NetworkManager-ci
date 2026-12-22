@@ -555,6 +555,13 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
         import analysis
         import repro
 
+        def _silent_progress(text: str) -> None:
+            # the model's investigation steps land in the log and in
+            # `status` (the last step), not in the thread - the thread
+            # gets the final answer only
+            CURRENT["last_progress"] = {"text": text, "ts": time.time()}
+            log.info("analyze: %s", text)
+
         reserved = None
         if cmd["test"]:
             import state as state_mod
@@ -572,7 +579,7 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
                     cmd["test"],
                     args,
                     want_mr=cmd["mr"],
-                    progress=lambda t: reply(t),
+                    progress=_silent_progress,
                     stop=_stop_flag(),
                 )
             except analysis.Stopped as exc:
@@ -605,13 +612,14 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
             _offer_mr(cmd["test"], previous, args, reply)
             return
         reply(f"Analyzing `{cmd['test']}`, this takes a few minutes…")
+
         try:
             result = analysis.analyze_test(
                 cmd["test"],
                 args,
                 want_mr=cmd["mr"],
                 instruction=cmd.get("instruction"),
-                progress=lambda t: reply(t),
+                progress=_silent_progress,
                 stop=_stop_flag(),
             )
         except analysis.Stopped as exc:
