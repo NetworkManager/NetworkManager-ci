@@ -1141,3 +1141,31 @@ def test_action_to_command_normalizes_it(tmp_path):
     assert (
         bot.action_to_command({"action": "repro", "test": "bond_x"})["test"] == "bond_x"
     )
+
+
+import json
+
+
+def test_running_state_survives_for_restart_checks(tmp_path, monkeypatch):
+    """A restart must not silently eat a running job: the job state
+    lives on disk, and the bot announces the loss on startup."""
+    running = tmp_path / "running.json"
+    monkeypatch.setattr(bot, "RUNNING_FILE", str(running))
+
+    bot._write_running("`repro` simwifi_x", "simwifi_x")
+    info = json.load(open(running))
+    assert info["desc"] == "`repro` simwifi_x"
+
+    # the startup notice posts to the channel and clears the state
+    sent = []
+    monkeypatch.setattr(
+        bot.notify, "send", lambda hook, text, thread_ts=None: sent.append(text)
+    )
+    bot._running_on_start(None, "hook")
+    assert any("was running - that job was lost" in s for s in sent)
+    assert "repro simwifi_x" in sent[0]
+    assert json.load(open(running))["desc"] == ""
+
+    # a clean state posts nothing
+    bot._running_on_start(None, "hook")
+    assert len(sent) == 1

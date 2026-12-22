@@ -847,6 +847,8 @@ def run_bot(args) -> None:
         args.channel = read_secret(None, "~/.config/nmci-watcher/slack-channel")
     if not token or not webhook or not args.channel:
         sys.exit("need a bot token, a webhook and a channel id")
+    # a restart that killed a running job must announce it
+    _running_on_start(args, webhook)
     slack = Slack(token)
     bot_id = slack.bot_user_id()
     log.info("bot user id %s, channel %s", bot_id, args.channel)
@@ -973,6 +975,42 @@ def consume_ask_reply(msg: dict) -> bool:
     return True
 
 
+RUNNING_FILE = os.path.expanduser("~/nmci-watch/running.json")
+
+
+def _write_running(desc: str, test: str = "") -> None:
+    """The running-job state on disk - restarts must check it first."""
+    try:
+        with open(RUNNING_FILE, "w", encoding="utf-8") as f:
+            json.dump({"desc": desc, "test": test, "ts": time.time()}, f)
+    except OSError:
+        pass
+
+
+def _running_on_start(args, webhook) -> None:
+    """A restart that killed a running job must say so - loudly."""
+    try:
+        with open(RUNNING_FILE, encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        return
+    if info.get("desc"):
+        log.warning("restarted while %s was running", info["desc"])
+        test = info.get("test") or ""
+        cmd = info["desc"].split("`")[-2] if "`" in info["desc"] else "repro"
+        suggestion = f"{cmd} {test}".strip()
+        try:
+            notify.send(
+                webhook,
+                f":warning: I was restarted while `{info['desc']}` was "
+                f"running - that job was lost. Say `{suggestion}` to "
+                "re-run it.",
+            )
+        except notify.NotifyError:
+            pass
+    _write_running("", "")
+
+
 def _busy() -> bool:
     return bool(CURRENT["thread"] and CURRENT["thread"].is_alive())
 
@@ -1001,6 +1039,7 @@ def dispatch(cmd, args, webhook, reply) -> None:
                 reply(text)
 
             pulse_stop = _start_pulse(reply)
+            _write_running(CURRENT["desc"], cmd.get("test") or "")
             try:
                 execute(cmd, args, webhook, job_reply)
             except Exception:  # noqa: BLE001 - the thread must never die silently
@@ -1011,6 +1050,7 @@ def dispatch(cmd, args, webhook, reply) -> None:
                 CURRENT["desc"] = ""
                 CURRENT["ask"] = None
                 CURRENT["last_note"] = None
+                _write_running("")
 
         CURRENT["thread"] = threading.Thread(target=run, daemon=True)
         CURRENT["thread"].start()
