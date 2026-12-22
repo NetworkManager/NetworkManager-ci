@@ -594,3 +594,77 @@ def test_action_to_command_verify():
         "test": "t_x",
         "attempts": None,
     }
+
+
+def test_status_in_a_thread_reports_only_that_test(tmp_path, monkeypatch):
+    """`status` inside a test's thread must summarize that one test -
+    finding, reserved machine, last repro, last analysis - not the
+    global findings list."""
+    import detect as detect_mod
+    import state as state_mod
+
+    class Record:
+        project_name = "main-rhel10.x"
+
+        def __init__(self):
+            self.fails_in_window = 1
+            self.window_builds = 28
+
+    class Finding:
+        def __init__(self, test):
+            self.test = test
+            self.currently_failing = True
+            self.max_streak = 2
+            self.records = [Record()]
+            self.primary = Record()
+
+    class Detection:
+        def __init__(self, findings):
+            self.findings = findings
+            self.suppressed_hidden = []
+
+    monkeypatch.setattr(bot.collect, "collect", lambda source: {})
+    monkeypatch.setattr(
+        detect_mod,
+        "detect",
+        lambda statuses, seen, suppressed: Detection([Finding("bond_x")]),
+    )
+    st = state_mod.State(str(tmp_path / "state.json"))
+    st.keep_reserved(
+        "bond_x",
+        {
+            "host": "10.30.85.62",
+            "request_id": "uuid-1",
+            "round": "stress",
+        },
+    )
+    st.keep_repro(
+        "bond_x",
+        {
+            "attempts": 3,
+            "reproduced": True,
+            "host": "10.30.85.62",
+            "compose": "RHEL-10.2-updates-20261216.1",
+            "round": "stress",
+        },
+    )
+    st.keep_analysis(
+        "bond_x",
+        {
+            "category": "flaky",
+            "confidence": "medium",
+            "proposed_fix": {"file": "f", "old_text": "a", "new_text": "b"},
+        },
+    )
+    st.save()
+    text = bot.test_status_text("bond_x", str(tmp_path), str(tmp_path))
+    assert "streak 2" in text
+    assert "main-rhel10.x" in text
+    assert "machine reserved" in text and "10.30.85.62" in text
+    assert "REPRODUCED after 3" in text and "under load" in text
+    assert "a fix proposed" in text
+    assert "`verify bond_x`" in text
+
+    # a test the bot knows nothing about: not a crash, a clear note
+    text = bot.test_status_text("other_test", str(tmp_path), str(tmp_path))
+    assert "not in the current findings" in text

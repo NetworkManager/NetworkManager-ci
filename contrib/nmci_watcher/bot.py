@@ -207,6 +207,76 @@ def find_test(name: str, findings: List[detect.Finding]) -> Optional[detect.Find
     return None
 
 
+def test_status_text(
+    test: str, source_url: str, state_dir: str, verify_tls: bool = False
+) -> str:
+    """Everything the bot knows about ONE test - the reply to `status?`
+    inside that test's thread (a bare `status` outside a thread lists
+    all findings)."""
+    state_path = os.path.join(state_dir, "state.json")
+    st = state_mod.State(state_path)
+    parts = []
+    try:
+        statuses = collect.collect(collect.Source(source_url, verify_tls))
+        detection = detect.detect(statuses, st.seen, st.suppressed)
+        finding = next((f for f in detection.findings if f.test == test), None)
+        if finding:
+            verdict = st.get_notified(test) or {}
+            now = "failing" if finding.currently_failing else "recurring"
+            projects = ", ".join(sorted({r.project_name for r in finding.records}))
+            streak = (
+                f"streak {finding.max_streak}"
+                if finding.currently_failing
+                else (
+                    f"failed {finding.primary.fails_in_window} of last "
+                    f"{finding.primary.window_builds} builds"
+                )
+            )
+            cat = verdict.get("category")
+            verdict_text = (
+                f"{cat} ({verdict.get('confidence')})" if cat else "not classified"
+            )
+            parts.append(f"• {now} ({projects}): {streak}, verdict {verdict_text}")
+        else:
+            parts.append("• not in the current findings (nothing failing or recurring)")
+    except Exception as exc:  # noqa: BLE001
+        parts.append(f"• cannot read the findings: {exc}")
+    if _busy() and test in (CURRENT["desc"] or ""):
+        parts.append(f"• running: {CURRENT['desc']} ({_busy_line()})")
+    reserved = st.get_reserved(test)
+    if reserved:
+        age = _age_hours(reserved.get("ts", 0))
+        round_note = reserved.get("round") or "clean"
+        parts.append(
+            f"• machine reserved: `root@{reserved['host']}` "
+            f"({age:.0f} h ago, {round_note} round, request "
+            f"{reserved.get('request_id')})"
+        )
+    previous = st.get_repro(test)
+    if previous:
+        age = _age_hours(previous.get("ts", 0))
+        verdict = (
+            f"REPRODUCED after {previous.get('attempts')} passing attempt(s)"
+            if previous.get("reproduced")
+            else f"did NOT reproduce in {previous.get('attempts')} attempts"
+        )
+        load = " under load" if previous.get("round") == "stress" else ""
+        parts.append(
+            f"• repro {age:.0f} h ago: {verdict}{load} on `{previous.get('host')}`"
+        )
+    analysis = st.get_analysis(test)
+    if analysis:
+        age = _age_hours(analysis.get("ts", 0))
+        fix = "a fix proposed" if analysis.get("proposed_fix") else "no fix proposed"
+        mr = f", draft MR {analysis['mr_url']}" if analysis.get("mr_url") else ""
+        parts.append(
+            f"• analysis {age:.0f} h ago: {analysis.get('category', 'unknown')} "
+            f"({analysis.get('confidence')}), {fix}{mr} - say `verify {test}` to "
+            "run the loop with the fix"
+        )
+    return "\n".join(parts)
+
+
 def status_text(source: str, state_dir: str, verify_tls: bool = False) -> str:
     """One compact line per finding, from the cache without any model call."""
     prefix = _busy_line()
@@ -427,8 +497,15 @@ def execute(cmd: dict, args, webhook: str, reply) -> None:
     elif cmd["cmd"] == "stop":
         _stop_everything(args, reply)
     elif cmd["cmd"] == "list":
-        reply("Fetching the current state…")
-        reply(status_text(args.source, args.state_dir, args.verify_tls))
+        if cmd.get("test"):
+            reply(
+                test_status_text(
+                    cmd["test"], args.source, args.state_dir, args.verify_tls
+                )
+            )
+        else:
+            reply("Fetching the current state…")
+            reply(status_text(args.source, args.state_dir, args.verify_tls))
     elif cmd["cmd"] == "suppress":
         st = state_mod.State(state_path)
         st.suppress(cmd["test"], reason="marked solved in Slack")
@@ -722,6 +799,12 @@ def run_bot(args) -> None:
 
                 if cmd.get("test"):
                     threads[msg["ts"]] = {"test": cmd["test"], "last": msg["ts"]}
+                if cmd["cmd"] == "list" and not cmd.get("test"):
+                    # `status` inside a thread reports THAT test only -
+                    # the thread context lives for the whole day
+                    context = threads.get(msg.get("thread_ts") or "")
+                    if context and context.get("test"):
+                        cmd = dict(cmd, test=context["test"])
                 dispatch(cmd, args, webhook, reply)
         except Exception:  # noqa: BLE001 - a bad command must never kill the bot
             log.exception("command handling failed")
