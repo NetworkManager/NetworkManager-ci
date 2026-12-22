@@ -97,7 +97,8 @@ When you know enough, answer with ONE JSON object and no other text:
   outputs can always be re-fetched with the tools when needed.
 
 Every tool call may carry an optional "note" field - ONE short
-human-readable sentence (in the developer's language, Czech is fine)
+human-readable sentence in ENGLISH (all your output - notes, pattern,
+root_cause, evidence, questions to the developer - is English)
 about what you just established or what you are doing next, e.g.
 {"tool": "read", "repo": "kernel", "path": "...", "note": "overeno: bond
 prijima MAC prvniho portu hned v bond_enslave, kontroluju NM restore"}.
