@@ -1070,3 +1070,122 @@ def test_parse_verify_command():
     }
     # absurd counts fall through to the router
     assert bot.parse_command("verify ipv6_x 9999x") is None
+
+
+def test_tf_request_dry_run_against_the_real_cli(tmp_path, monkeypatch):
+    """The full argv must survive the real CLI parser: --dry-run makes
+    testing-farm validate every option and print the request payload
+    without submitting anything. A renamed or misspelled option (the
+    live --security-group-rules incident) fails HERE, not in production."""
+    import os as _os
+    import re
+    import shutil
+    import subprocess
+    import sys
+
+    import pytest
+
+    # prefer the same CLI the bot uses: the tf venv, then this venv
+    # (tft-cli is in requirements.txt so CI has it too), then PATH
+    candidates = [
+        _os.path.expanduser("~/nmci-watch/tf-venv/bin/testing-farm"),
+        _os.path.join(_os.path.dirname(sys.executable), "testing-farm"),
+        shutil.which("testing-farm") or "",
+    ]
+    cli = next((c for c in candidates if _os.path.exists(c)), "")
+    if not cli:
+        pytest.skip("testing-farm CLI not installed")
+
+    monkeypatch.setattr(repro, "BOT_KEY_PUB", str(tmp_path / "id.pub"))
+    (tmp_path / "id.pub").write_text("ssh-ed25519 AAAAfake nmci-watcher\n")
+    argv = repro.tf_request_argv(
+        "RHEL-10.2-updates-20261212.1",
+        "bond_x",
+        nm_copr="https://copr.example/x86_64/",
+        max_attempts=2,
+        stress=True,
+        git_ref="vb/verify/bond_x-20261222",
+    )
+    argv = [cli] + argv[1:]  # the builder resolved its own binary
+    # --reserve demands a running ssh-agent even for --dry-run: start a
+    # throwaway one for the duration of the call (the bot service does
+    # the same in its ExecStartPre)
+    agent = subprocess.run(
+        ["ssh-agent", "-a", str(tmp_path / "agent.sock"), "-s"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    sock = re.search(r"SSH_AUTH_SOCK=(\S+);", agent.stdout)
+    pid = re.search(r"echo (\d+)", agent.stdout)
+    env = {
+        "TESTING_FARM_API_TOKEN": "dry-run-token",
+        "PATH": _os.environ.get("PATH", ""),
+        "HOME": _os.environ.get("HOME", ""),
+    }
+    if sock:
+        env["SSH_AUTH_SOCK"] = sock.group(1)
+    try:
+        # ...and at least one identity in it (--reserve checks)
+        key = tmp_path / "id_dryrun"
+        subprocess.run(
+            ["ssh-keygen", "-t", "ed25519", "-N", "", "-f", str(key), "-q"],
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        subprocess.run(
+            ["ssh-add", str(key)],
+            capture_output=True,
+            timeout=30,
+            check=True,
+            env=env,
+        )
+        proc = subprocess.run(
+            argv + ["--dry-run"],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env=env,
+        )
+    finally:
+        if pid:
+            try:
+                subprocess.run(["kill", pid.group(1)], capture_output=True, timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+    out = proc.stdout + proc.stderr
+    # option names / value formats are all valid -> no usage error
+    assert "No such option" not in out, out
+    assert "Try 'testing-farm request --help'" not in out, out
+    # the printed payload carries what the repro/verify loop needs
+    assert "bond_x" in out
+    assert "vb/verify/bond_x-20261222" in out
+
+
+def test_tf_request_accepts_all_verify_kwargs(tmp_path, monkeypatch):
+    """verify_test passes git_ref/stress/max_attempts to tf_request - the
+    fakes in the verify tests cannot catch a signature drift, so the
+    real function is called here with every kwarg."""
+    monkeypatch.setattr(repro, "BOT_KEY_PUB", "/nonexistent")
+    seen = {}
+
+    def fake_run(argv, timeout=120, env=None):
+        seen["argv"] = argv
+        return 0, "API request id: c1c1c1c1-2222-3333-4444-555555555555\n"
+
+    monkeypatch.setattr(repro, "run_cmd", fake_run)
+    repro.tf_request(
+        "token",
+        "RHEL-10.2",
+        "bond_x",
+        nm_copr="https://copr.example/",
+        max_attempts=50,
+        stress=True,
+        git_ref="vb/verify/bond_x-20261222",
+    )
+    argv = seen["argv"]
+    assert "vb/verify/bond_x-20261222" in argv
+    assert "nmci_repro_max_attempts=50" in argv
+    assert "nmci_repro_stress=1" in argv
+    assert "--security-group-rule-ingress" in argv

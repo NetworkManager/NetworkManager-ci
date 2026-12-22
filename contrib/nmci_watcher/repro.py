@@ -188,27 +188,33 @@ def tf_env(token: str) -> Dict[str, str]:
     return {"TESTING_FARM_API_TOKEN": token}
 
 
-def tf_request(
-    token: str,
+def tf_request_argv(
     compose: str,
     test: str,
     nm_copr: Optional[str] = None,
     arch: str = "x86_64",
     max_attempts: Optional[int] = None,
     stress: bool = False,
-) -> str:
+    git_ref: str = TF_GIT_REF,
+) -> List[str]:
+    """The full `testing-farm request` argv, buildable without a network.
+
+    The whole invocation is validated against the real CLI with
+    --dry-run in the test suite: a renamed or misspelled option fails
+    the tests, not a live repro.
+    """
     argv = [
         tf_binary(),
         "request",
         # the plan publishes every attempt's report_*.html on the guest
         # (httpd :8080) - open the port so the developer and the bot can
         # browse the per-attempt reports while the machine is reserved
-        "--security-group-rules",
+        "--security-group-rule-ingress",
         "tcp:0.0.0.0/0:8080",
         "--git-url",
         TF_GIT_URL,
         "--git-ref",
-        TF_GIT_REF,
+        git_ref,
         "--plan",
         TF_PLAN,
         "--compose",
@@ -235,6 +241,28 @@ def tf_request(
     if stress:
         # the retry round: the loop runs with the machine under load
         argv += ["-e", "nmci_repro_stress=1"]
+    return argv
+
+
+def tf_request(
+    token: str,
+    compose: str,
+    test: str,
+    nm_copr: Optional[str] = None,
+    arch: str = "x86_64",
+    max_attempts: Optional[int] = None,
+    stress: bool = False,
+    git_ref: str = TF_GIT_REF,
+) -> str:
+    argv = tf_request_argv(
+        compose,
+        test,
+        nm_copr=nm_copr,
+        arch=arch,
+        max_attempts=max_attempts,
+        stress=stress,
+        git_ref=git_ref,
+    )
     rc, out = run_cmd(argv, timeout=600, env=tf_env(token))
     m = UUID_RE.search(out)
     if rc != 0 or not m:
