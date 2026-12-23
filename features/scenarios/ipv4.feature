@@ -2766,6 +2766,8 @@ Feature: nmcli: ipv4
     * Execute "prepare/bird_routes.py many_routes4 4 2000000 > /tmp/nmci-bird-routes-v4"
     * Execute "ip -b /tmp/nmci-bird-routes-v4"
     When There are "at least" "2000000" IP version "4" routes for device "many_routes4" in "5" seconds
+    # NM answers D-Bus calls only after it has processed the queued route events
+    * Execute "timeout 30 nmcli device status"
     Then Check "ipv4" route list on NM device "many_routes4" matches "nm_routes_before"
      And "--" is visible with command "nmcli -f ipv4.routes c show id con_ipv4" in "5" seconds
     * Delete connection "con_ipv4"
